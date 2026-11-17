@@ -260,6 +260,9 @@ void loadSettings(settingsStruct *heishamonSettings) {
           heishamonSettings->logSerial1 = ( jsonDoc[F("logSerial1")] == "enabled" ) ? true : false;
           heishamonSettings->optionalPCB = ( jsonDoc[F("optionalPCB")] == "enabled" ) ? true : false;
           heishamonSettings->opentherm = ( jsonDoc[F("opentherm")] == "enabled" ) ? true : false;
+#ifdef USE_KNX
+          heishamonSettings->knx = ( jsonDoc[F("knx")] == "enabled" ) ? true : false;
+#endif
 #ifdef ESP32          
           heishamonSettings->proxy = ( jsonDoc[F("proxy")] == "enabled" ) ? true : false;
           heishamonSettings->ethernet = ( jsonDoc[F("ethernet")] == "disabled" ) ? false : true; //default to true if not found in settings
@@ -527,6 +530,13 @@ void settingsToJson(JsonDocument &jsonDoc, settingsStruct *heishamonSettings) {
     jsonDoc[F("modbusWrites")] = "disabled";
   }
 #endif 
+#ifdef USE_KNX
+  if (heishamonSettings->knx) {
+    jsonDoc[F("knx")] = "enabled";
+  } else {
+    jsonDoc[F("knx")] = "disabled";
+  }
+#endif
   jsonDoc[F("waitTime")] = heishamonSettings->waitTime;
   jsonDoc[F("waitDallasTime")] = heishamonSettings->waitDallasTime;
   jsonDoc[F("dallasResolution")] = heishamonSettings->dallasResolution;
@@ -670,6 +680,9 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
   jsonDoc[F("logSerial1")] = String("disabled");
   jsonDoc[F("optionalPCB")] = String("disabled");
   jsonDoc[F("opentherm")] = String("disabled");
+#ifdef USE_KNX
+  jsonDoc[F("knx")] = String("disabled");
+#endif
 
 #ifdef ESP32  
   jsonDoc[F("proxy")] = String("disabled");
@@ -734,6 +747,10 @@ int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings) 
     } else if (strcmp(tmp->name.c_str(), "modbusWrites") == 0) {
       jsonDoc[F("modbusWrites")] = tmp->value;
 #endif      
+#ifdef USE_KNX
+    } else if (strcmp(tmp->name.c_str(), "knx") == 0) {
+      jsonDoc[F("knx")] = tmp->value;
+#endif
     } else if (strcmp(tmp->name.c_str(), "ntp_servers") == 0) {
       jsonDoc[F("ntp_servers")] = tmp->value;
     } else if (strcmp(tmp->name.c_str(), "timezone") == 0) {
@@ -1098,6 +1115,22 @@ int handleModbus(struct webserver_t *client) {
         webserver_send_content_P(client, webFooter, strlen_P(webFooter));
       }
     }
+  }
+  return 0;
+}
+#endif
+
+#ifdef USE_KNX
+// The KNX page is static; it loads /knxdata and /knxconfig itself (see HeishaKnxBridge.cpp).
+int handleKnx(struct webserver_t *client) {
+  if (client->content == 0) {
+    webserver_send(client, 200, (char *)"text/html", 0);
+    webserver_send_content_P(client, webHeader, strlen_P(webHeader));
+    webserver_send_content_P(client, webCSS, strlen_P(webCSS));
+    webserver_send_content_P(client, webBodyStart, strlen_P(webBodyStart));
+    webserver_send_content_P(client, webKnxPage, strlen_P(webKnxPage));
+    webserver_send_content_P(client, menuJS, strlen_P(menuJS));
+    webserver_send_content_P(client, webFooter, strlen_P(webFooter));
   }
   return 0;
 }

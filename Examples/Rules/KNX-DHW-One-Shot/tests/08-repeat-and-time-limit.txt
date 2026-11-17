@@ -1,0 +1,27 @@
+# More telegrams while a charge runs are ignored. A charge the pump never
+# reports as finished is stopped after four hours.
+silent Heatpump_State 1
+silent Operating_Mode_State 0
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+knx DHWOneShot 1
+expectnone
+set Operating_Mode_State 4
+adv 30
+expectcmd SetForceDHW 1
+knx DHWOneShot 1
+expectnone
+set Force_DHW_State 1
+knx DHWOneShot 1
+expectnone
+adv 14340
+expectnone
+adv 120
+expectcmd SetForceDHW 0
+set Force_DHW_State 0
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone

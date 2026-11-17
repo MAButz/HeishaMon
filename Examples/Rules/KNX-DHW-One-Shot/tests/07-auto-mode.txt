@@ -1,0 +1,20 @@
+# Auto mode reports 7 while cooling (Auto(cool)) and 8 with DHW; the command
+# values are 2 (auto) and 6 (auto + DHW).
+silent Heatpump_State 1
+silent Operating_Mode_State 7
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 6
+set Operating_Mode_State 8
+adv 30
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 600
+set Force_DHW_State 0
+adv 30
+expectcmd SetOperationMode 2
+set Operating_Mode_State 7
+adv 30
+expectnone
+adv 3600
+expectnone

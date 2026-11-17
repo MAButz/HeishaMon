@@ -29,6 +29,7 @@ One op per line, `#` starts a comment:
 | `boot` | fire `System#Boot` |
 | `silent <Topic> <val>` | set a topic value without firing its event (initial conditions) |
 | `set <Topic> <val>` | set a topic value and fire `on @Topic` if it changed |
+| `knx <Name> <val>` | a KNX telegram for the rule trigger `<Name>`: sets `knx#<Name>` and fires `on knx#<Name>`, also with an unchanged value |
 | `adv <seconds>` | advance the virtual clock, firing due timers in order |
 | `time <hour> <minute>` | set the virtual wall clock for `%hour`/`%minute` (it advances with `adv`) |
 | `pump` | simulated pump accepts pending `@Set…` commands: mapped read-back topics update and fire their events |

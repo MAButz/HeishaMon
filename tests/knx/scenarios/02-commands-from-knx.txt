@@ -1,0 +1,53 @@
+# The heat pump is controlled from KNX group addresses: every Set... command
+# of HeishaMon can be linked to one.
+
+config enabled=1
+config pa=1.1.50
+config rx=SetHeatpump,1.001,1/1/1
+config rx=SetForceDHW,1.001,1/1/2
+config rx=SetOperationMode,5.010,1/1/3
+config rx=SetDHWTemp,9.001,1/1/4
+config rx=SetQuietMode,5.010,1/1/5
+config rx=SetZ1HeatRequestTemperature,6.010,1/1/6
+config rx=SetHolidayMode,1.001,1/1/7
+config rx=SetPowerfulMode,5.010,1/1/8
+config rx=SetSmartGridMode,5.010,1/1/9
+start
+
+# one-time hot water charge
+write 1/1/2 1.001 1
+expect command SetForceDHW 1
+
+# operation mode: 3 = hot water only, 4 = heat + hot water
+write 1/1/3 5.010 3
+expect command SetOperationMode 3
+write 1/1/3 5.010 4
+expect command SetOperationMode 4
+
+# hot water target temperature
+write 1/1/4 9.001 52
+expect command SetDHWTemp 52
+
+write 1/1/5 5.010 2
+expect command SetQuietMode 2
+
+# heating curve shift, negative values
+write 1/1/6 6.010 -2
+expect command SetZ1HeatRequestTemperature -2
+
+write 1/1/7 1.001 1
+expect command SetHolidayMode 1
+write 1/1/8 5.010 3
+expect command SetPowerfulMode 3
+
+# optional PCB command
+write 1/1/9 5.010 1
+expect command SetSmartGridMode 1
+
+write 1/1/1 1.001 0
+expect command SetHeatpump 0
+expect nothing
+
+# an address nobody configured does nothing
+write 7/7/7 1.001 1
+expect nothing

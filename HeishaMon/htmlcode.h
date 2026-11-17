@@ -757,6 +757,10 @@ static const char webBodyStart[] FLASHPROG = R"====(
 R"====(    <a href="/modbus"><span class="nav-icon" aria-hidden="true">&#9432;</span> Modbus registers</a>
 )===="
 #endif
+#ifdef USE_KNX
+R"====(    <a href="/knx"><span class="nav-icon" aria-hidden="true">&#8644;</span> KNX</a>
+)===="
+#endif
 R"====(  </nav>
   <div class='sidemenu-footer'>
     <a href='https://github.com/heishamon/HeishaMon' target='_blank'>GitHub</a>
@@ -1720,6 +1724,17 @@ static const char settingsForm2[] FLASHPROG = R"====(
     <div class='setting-row'><label class='setting-label'>Force load rules on boot</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='force_rules' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>Rules load normally, but skip after crashes to prevent boot loops. Enable to override.</span></div></div>
     <div class='setting-row'><label class='setting-label'>Publish rule executions to MQTT</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='rules_mqtt_events' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>Debug aid: one rules/executed event per rule run.</span></div></div>
   </div></div>
+)===="
+#ifdef USE_KNX
+R"====(
+  <div class='panel' style='margin-bottom:16px'>
+  <div class='panel-header'><h3>KNX</h3></div>
+  <div class='settings-grid'>
+    <div class='setting-row'><label class='setting-label'>Enable KNX (KNXnet/IP routing)</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='knx' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>Sends heat pump values to KNX group addresses and takes commands from them. The individual address and the group addresses are set on the <a href='/knx' style='color:var(--accent)'>KNX page</a>.</span></div></div>
+  </div></div>
+)===="
+#endif
+R"====(
   <div class='panel' style='margin-bottom:16px'>
   <div class='panel-header'><h3>Listen Only</h3></div>
   <div class='settings-grid'>
@@ -1839,6 +1854,17 @@ static const char settingsForm2[] FLASHPROG = R"====(
     <div class='setting-row'><label class='setting-label'>Enable Modbus TCP server (port 502)</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='modbus' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>No authentication, so only enable on a trusted network.</span></div></div>
     <div class='setting-row'><label class='setting-label'>Allow Modbus writes</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='modbusWrites' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>Lets Modbus clients send heat pump commands (including SetReset) and switch the relays.</span></div></div>
   </div></div>
+)===="
+#ifdef USE_KNX
+R"====(
+  <div class='panel' style='margin-bottom:16px'>
+  <div class='panel-header'><h3>KNX</h3></div>
+  <div class='settings-grid'>
+    <div class='setting-row'><label class='setting-label'>Enable KNX (KNXnet/IP routing)</label><div style='display:flex;align-items:center;gap:10px'><div class='checkbox-wrap'><input type='checkbox' name='knx' value='enabled'></div><span class='setting-hint' style='display:block;margin-top:4px'>Sends heat pump values to KNX group addresses and takes commands from them. The individual address and the group addresses are set on the <a href='/knx' style='color:var(--accent)'>KNX page</a>.</span></div></div>
+  </div></div>
+)===="
+#endif
+R"====(
   <div class='panel' style='margin-bottom:16px'>
   <div class='panel-header'><h3>Listen Only</h3></div>
   <div class='settings-grid'>
@@ -3589,6 +3615,257 @@ document.addEventListener('DOMContentLoaded', function(){
   search.addEventListener('input', filter);
   kind.addEventListener('change', filter);
   filter();
+});
+</script>
+)====";
+#endif
+
+// KNX PAGE (group addresses are configured here, like Tasmota does; there is no ETS application)
+#ifdef USE_KNX
+static const char webKnxPage[] FLASHPROG = R"====(
+<style>
+/* the short KNX tables scroll inside their own containers: no sticky header below the top bar */
+.knx-page thead th{position:static}
+.knx-page td{padding:6px 8px}
+.knx-page td .setting-input{width:100%;min-width:90px}
+.knx-page .knx-name{min-width:230px}
+.knx-page .knx-dpt{min-width:210px}
+.knx-page .knx-note{font-size:12px;color:var(--text-muted);line-height:1.6;padding:12px 20px}
+.knx-page .knx-note a{font-size:inherit;color:var(--accent)}
+.knx-page .knx-result{margin-left:8px;font-size:13px}
+</style>
+<main class='main-content knx-page' style='max-width:900px;margin:0 auto'>
+  <h1 style='color:var(--accent);margin-bottom:16px'><span aria-hidden='true'>&#8644;</span> KNX</h1>
+  <div id='knxLoading' class='loading-overlay'><div class='spinner'></div> Loading KNX settings&hellip;</div>
+  <div id='knxForm' style='display:none'>
+  <div class='panel' style='margin-bottom:16px'>
+    <div class='panel-header'><h3>KNX device</h3><span class='panel-meta' id='knxStatus'></span></div>
+    <div class='settings-grid'>
+      <div class='setting-row' id='knxOff' style='display:none'>
+        <label class='setting-label'>KNX is switched off</label>
+        <div><span class='setting-hint' style='margin-left:0'>Switch it on with <em>Enable KNX</em> in the <a href='/settings' style='color:var(--accent)'>Settings</a>. The addresses below can be prepared already.</span></div>
+      </div>
+      <div class='setting-row'>
+        <label class='setting-label' for='knxPa'>Individual address</label>
+        <div><input type='text' id='knxPa' class='setting-input' maxlength='11' style='max-width:140px' placeholder='1.1.250'><span class='setting-hint'>area.line.device, must be unique on your KNX installation</span></div>
+      </div>
+    </div>
+    <p class='knx-note'>HeishaMon talks to KNX over the IP network. To reach devices on the twisted pair bus you need a KNX IP <strong>router</strong> (not just an IP interface).
+    Nothing is programmed with ETS: link every value and command to a group address here, and use the same group addresses and datapoint types in ETS for your other devices.
+    KNXnet/IP routing uses multicast 224.0.23.12, port 3671.</p>
+  </div>
+
+  <div class='panel' style='margin-bottom:16px'>
+    <div class='panel-header'><h3>Values sent to KNX</h3><span class='panel-meta' id='knxTxCount'></span></div>
+    <div style='overflow-x:auto'><table>
+      <thead><tr><th>Value (as published to MQTT)</th><th>Datapoint type</th><th>Group address</th><th></th></tr></thead>
+      <tbody id='knxTx'></tbody>
+    </table></div>
+    <div class='form-actions'><button type='button' class='btn btn-ghost' onclick="knxAdd('tx')">+ Add value</button></div>
+    <p class='knx-note'>A value is sent when it changes, and answers read requests on its group address. Choosing a value selects a fitting datapoint type.</p>
+  </div>
+
+  <div class='panel' style='margin-bottom:16px'>
+    <div class='panel-header'><h3>Commands received from KNX</h3><span class='panel-meta' id='knxRxCount'></span></div>
+    <div style='overflow-x:auto'><table>
+      <thead><tr><th>Command</th><th>Datapoint type</th><th>Group address</th><th></th></tr></thead>
+      <tbody id='knxRx'></tbody>
+    </table></div>
+    <div class='form-actions'><button type='button' class='btn btn-ghost' onclick="knxAdd('rx')">+ Add command</button></div>
+    <p class='knx-note'>A telegram written to the group address runs the command with the received value, exactly like the MQTT topic <code>commands/&lt;name&gt;</code>.
+    Examples: <code>SetOperationMode</code> switches the mode (0 heat, 3 hot water only, 4 heat + hot water), <code>SetDHWTemp</code> sets the hot water temperature,
+    <code>SetForceDHW</code> 1 asks the heat pump for a hot water charge (only in a mode with hot water).</p>
+  </div>
+
+  <div class='panel' style='margin-bottom:16px'>
+    <div class='panel-header'><h3>Rules started from KNX</h3></div>
+    <p class='knx-note'>The entries under <em>Start a rule</em> in the command list do not go to the heat pump. A telegram starts the rule block
+    <code>on knx#&lt;name&gt; then &hellip; end</code> of your <a href='/rules'>rules</a>, where the received value can be read as <code>knx#&lt;name&gt;</code>.
+    <code>Rule1</code> to <code>Rule8</code> are free for your own rules.</p>
+    <p class='knx-note'><strong>DHWOneShot</strong> is a ready-made hot water one-shot: a 1 switches the heat pump to a mode with hot water if necessary (and on, in hot water only mode, if it was off),
+    starts a hot water charge and restores mode and on/off state when the charge has finished. A 0 stops it. It needs the rules below.</p>
+    <div class='form-actions'>
+      <button type='button' class='btn btn-ghost' id='knxAddRules' onclick='knxAddRules()'>Add the hot water one-shot rules</button>
+      <span id='knxRulesResult' class='knx-result' role='status'></span>
+    </div>
+  </div>
+
+  <div class='form-actions' style='padding-left:0'>
+    <button type='button' class='btn btn-primary' id='knxSave' onclick='knxSave()'>Save and restart</button>
+    <span id='knxResult' class='knx-result' role='status'></span>
+  </div>
+  </div>
+</main>
+<script>
+var knxNames = {tx:[], rx:[]};
+var knxMax = {tx:0, rx:0};
+var knxDpts = [
+  ['1.001','1.001 switch (on/off)'],
+  ['5.001','5.001 percent 0..100'],
+  ['5.010','5.010 number 0..255'],
+  ['6.010','6.010 number -128..127'],
+  ['7.001','7.001 number 0..65535'],
+  ['8.001','8.001 number -32768..32767'],
+  ['9.001','9.001 temperature °C'],
+  ['9.002','9.002 temperature difference K'],
+  ['9.024','9.024 power kW'],
+  ['12.001','12.001 counter (4 byte unsigned)'],
+  ['13.001','13.001 counter (4 byte signed)'],
+  ['14.019','14.019 current A'],
+  ['14.033','14.033 frequency Hz'],
+  ['14.056','14.056 power W'],
+  ['14.000','14.000 any measurement (4 byte float)'],
+  ['16.000','16.000 text, 14 characters'],
+  ['20.102','20.102 HVAC mode']
+];
+function knxEl(tag, attrs, text){
+  var e = document.createElement(tag);
+  for (var k in attrs) { e.setAttribute(k, attrs[k]); }
+  if (text !== undefined) { e.textContent = text; }
+  return e;
+}
+// Selects value in a dropdown; a value that is not in the list (edited knx.txt) is added to it.
+function knxSelect(select, value){
+  if (value && !Array.from(select.options).some(function(o){ return o.value === value; })) {
+    select.appendChild(knxEl('option', {value:value}, value));
+  }
+  select.value = value || '';
+}
+function knxNameSelect(kind){
+  var select = knxEl('select', {'class':'setting-input knx-name', 'aria-label': kind === 'tx' ? 'Value' : 'Command'});
+  select.appendChild(knxEl('option', {value:''}, kind === 'tx' ? 'Select a value...' : 'Select a command...'));
+  var commands = select, rules = null;
+  if (kind === 'rx') {
+    commands = select.appendChild(knxEl('optgroup', {label:'Heat pump commands'}));
+    rules = select.appendChild(knxEl('optgroup', {label:'Start a rule'}));
+  }
+  knxNames[kind].forEach(function(item){
+    var group = (rules && item[0].indexOf('Set') !== 0) ? rules : commands;
+    group.appendChild(knxEl('option', {value:item[0]}, item[0]));
+  });
+  return select;
+}
+function knxDptSelect(){
+  var select = knxEl('select', {'class':'setting-input knx-dpt', 'aria-label':'Datapoint type'});
+  knxDpts.forEach(function(d){ select.appendChild(knxEl('option', {value:d[0]}, d[1])); });
+  return select;
+}
+function knxHint(kind, name){
+  var found = knxNames[kind].filter(function(item){ return item[0] === name; })[0];
+  return found ? found[1] : '';
+}
+function knxCount(){
+  ['tx','rx'].forEach(function(kind){
+    var n = document.getElementById(kind === 'tx' ? 'knxTx' : 'knxRx').rows.length;
+    document.getElementById(kind === 'tx' ? 'knxTxCount' : 'knxRxCount').textContent = n + ' of ' + knxMax[kind];
+  });
+}
+function knxAdd(kind, name, dpt, ga){
+  var body = document.getElementById(kind === 'tx' ? 'knxTx' : 'knxRx');
+  if (name === undefined && body.rows.length >= knxMax[kind]) { alert('No more than ' + knxMax[kind] + ' entries are possible.'); return; }
+  var row = body.insertRow();
+  var nameSelect = knxNameSelect(kind);
+  var dptSelect = knxDptSelect();
+  var gaInput = knxEl('input', {type:'text', 'class':'setting-input', placeholder:'1/2/3', maxlength:'9', 'aria-label':'Group address'});
+  var remove = knxEl('button', {type:'button', 'class':'btn btn-danger', title:'Remove'}, '✕');
+  remove.onclick = function(){ row.remove(); knxCount(); };
+  knxSelect(nameSelect, name);
+  knxSelect(dptSelect, dpt || knxHint(kind, name) || '9.001');
+  gaInput.value = ga || '';
+  nameSelect.addEventListener('change', function(){
+    var hint = knxHint(kind, nameSelect.value);
+    if (hint) { knxSelect(dptSelect, hint); } // a fitting datapoint type for the chosen value
+  });
+  [nameSelect, dptSelect, gaInput, remove].forEach(function(e){ row.insertCell().appendChild(e); });
+  knxCount();
+  if (name === undefined) { nameSelect.focus(); }
+}
+function knxText(){
+  var lines = ['pa=' + document.getElementById('knxPa').value.trim()];
+  ['tx','rx'].forEach(function(kind){
+    Array.from(document.getElementById(kind === 'tx' ? 'knxTx' : 'knxRx').rows).forEach(function(row){
+      var v = Array.from(row.querySelectorAll('select,input')).map(function(i){ return i.value.trim(); });
+      if (v[0] || v[2]) { lines.push(kind + '=' + v.join(',')); }
+    });
+  });
+  return lines.join('\n') + '\n';
+}
+function knxResult(id, ok, text){
+  var result = document.getElementById(id);
+  result.style.color = ok === null ? '' : (ok ? 'var(--green)' : 'var(--red)');
+  result.textContent = text;
+}
+function knxSave(){
+  var button = document.getElementById('knxSave');
+  button.disabled = true;
+  knxResult('knxResult', null, 'Saving...');
+  fetch('/saveknx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'config=' + encodeURIComponent(knxText())})
+    .then(function(response){ return response.text(); })
+    .then(function(text){
+      if (text.trim() === 'OK') {
+        knxResult('knxResult', true, 'Saved. HeishaMon restarts now...');
+        setTimeout(function(){ window.location.reload(); }, 12000);
+      } else {
+        // "line n": line 1 is the individual address, the rows follow
+        knxResult('knxResult', false, text.replace(/^ERROR: /, 'Not saved: '));
+        button.disabled = false;
+      }
+    })
+    .catch(function(){
+      knxResult('knxResult', false, 'Not saved: no answer from HeishaMon.');
+      button.disabled = false;
+    });
+}
+function knxAddRules(){
+  var button = document.getElementById('knxAddRules');
+  button.disabled = true;
+  knxResult('knxRulesResult', null, 'Adding...');
+  fetch('/knxaddrules', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'add=1'})
+    .then(function(response){ return response.text(); })
+    .then(function(text){
+      var ok = text.indexOf('OK') === 0;
+      knxResult('knxRulesResult', ok, ok ? text.replace(/^OK: /, '') + '. Check them on the Rules page.' : text.replace(/^ERROR: /, ''));
+      button.disabled = false;
+    })
+    .catch(function(){
+      knxResult('knxRulesResult', false, 'No answer from HeishaMon.');
+      button.disabled = false;
+    });
+}
+document.addEventListener('DOMContentLoaded', function(){
+  Promise.all([
+    fetch('/knxdata').then(function(r){ return r.json(); }),
+    fetch('/knxconfig').then(function(r){ return r.text(); })
+  ]).then(function(loaded){
+    var data = loaded[0], status = data.status;
+    knxMax.tx = status.maxtx; knxMax.rx = status.maxrx;
+    knxNames.tx = data.values; knxNames.rx = data.commands;
+    var text = status.state;
+    if (status.state === 'error') { text += ': ' + status.error; }
+    if (status.state === 'running' || status.state === 'waiting for network') {
+      text += ' as ' + status.pa + ' · ' + status.sent + ' sent · ' + status.received + ' received';
+      if (status.errors) { text += ' · ' + status.errors + ' values did not fit their datapoint type'; }
+    }
+    document.getElementById('knxStatus').textContent = text;
+    document.getElementById('knxOff').style.display = status.enabled ? 'none' : '';
+    document.getElementById('knxPa').value = status.pa;
+    loaded[1].split('\n').forEach(function(line){
+      line = line.trim();
+      var split = line.indexOf('=');
+      if (split < 0 || line.charAt(0) === '#') { return; }
+      var key = line.substring(0, split).trim(), value = line.substring(split + 1).trim();
+      if (key === 'pa') { document.getElementById('knxPa').value = value; }
+      else if (key === 'tx' || key === 'rx') {
+        var parts = value.split(',').map(function(p){ return p.trim(); });
+        knxAdd(key, parts[0] || '', parts[1] || '', parts[2] || '');
+      }
+    });
+    knxCount();
+    document.getElementById('knxLoading').style.display = 'none';
+    document.getElementById('knxForm').style.display = '';
+  }).catch(function(){
+    document.getElementById('knxLoading').textContent = 'Could not load the KNX settings.';
+  });
 });
 </script>
 )====";

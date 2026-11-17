@@ -1,0 +1,15 @@
+# Heat+DHW (4), pump running: nothing to prepare and nothing to restore.
+# The one-shot is just the force-DHW request.
+silent Heatpump_State 1
+silent Operating_Mode_State 4
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 1800
+expectnone
+set Force_DHW_State 0
+adv 30
+expectnone
+adv 3600
+expectnone

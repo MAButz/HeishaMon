@@ -1,0 +1,27 @@
+# Heat pump switched off (mode Heat+DHW): run it in DHW-only mode so the
+# house is not heated, then switch it off again and restore the mode.
+silent Heatpump_State 0
+silent Operating_Mode_State 4
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 3
+set Operating_Mode_State 3
+adv 30
+expectcmd SetHeatpump 1
+set Heatpump_State 1
+adv 30
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 900
+expectnone
+set Force_DHW_State 0
+adv 30
+expectcmd SetHeatpump 0
+set Heatpump_State 0
+adv 30
+expectcmd SetOperationMode 4
+set Operating_Mode_State 4
+adv 30
+expectnone
+adv 3600
+expectnone

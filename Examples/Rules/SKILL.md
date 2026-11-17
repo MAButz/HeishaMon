@@ -22,6 +22,7 @@ A HeishaMon ruleset is a small event-driven DSL, parsed and run by the firmware'
 - `?name` — a **thermostat parameter** (OpenTherm), when OpenTherm support is enabled. Same names for read and write; not all are readable/writable — check the device's OpenTherm tab.
 - `ds18b20#<sensor-id>` — a Dallas 1-wire temperature reading, read-only.
 - `s0#watt[hour[total]]_<port>` — S0 kWh-meter values for port 1 or 2, e.g. `s0#watt_1`, `s0#watthourtotal_2`.
+- `knx#<name>` — the value of the last KNX telegram for a rule trigger, read-only, `NULL` before the first telegram. Only on firmware built with KNX support, and only for the fixed names `DHWOneShot` and `Rule1` … `Rule8` (`HEISHA_KNX_RULE_NAMES` in `HeishaMon/HeishaKnx.h`); any other `knx#` name fails validation.
 
 A variable read before it's ever set evaluates to `NULL`. Types are boolean (`1`/`0`), integer, float, or string (single- or double-quoted).
 
@@ -37,6 +38,7 @@ end
 - `on @<Topic> then … end` — fires whenever that MQTT topic's value changes.
 - `on timer=<id> then … end` — fires when a timer armed by `setTimer(<id>, <seconds>)` elapses. Timers are one-shot; re-arm inside the handler for a recurring tick. Re-arming a pending timer replaces its remaining delay, and **`setTimer(<id>, 0)` cancels a pending timer — it never fires** (arming a non-pending timer with `0` is a no-op); use `setTimer(<id>, 1)` to make a handler run (almost) immediately. **Timer IDs are just integers you pick — don't reuse one for two unrelated purposes within a script**, or the handlers will collide.
 - `on ?<param> then … end` — fires when a thermostat (OpenTherm) parameter changes.
+- `on knx#<name> then … end` — fires on **every** KNX telegram for that rule trigger (also with an unchanged value); read the value as `knx#<name>` inside the block. See `KNX.md` → "Rules started from KNX".
 - `on <name> then … end` plus `<name>(args…)` — a user-defined function/event, callable from anywhere else in the script. Missing call arguments become `NULL` inside the block. **Caveat (verified against the engine):** in a function block that declares `$` parameters, a top-level `@Set…` write placed directly before a built-in call (e.g. `setTimer(…)`) is executed out of order and silently dropped; the same statements inside an `if … then … end` work correctly. Prefer parameterless helper blocks that communicate through `#` globals (see the desired-state reconcile pattern under "Device-side safety behavior"), or wrap such statements in a condition.
 
 ## Operators
@@ -77,4 +79,5 @@ Standard precedence/associativity, parenthesization works as in normal math: `&&
 
 - `Examples/Rules/Jeisha-DHW-Radiators-Rowbuffer/` contains a real multi-year-tuned ruleset (`rules.txt`) plus `README.md`, a block-by-block walkthrough of *why* it's written the way it is — DHW/defrost state machine, timer-budget discipline, pre-DHW state snapshotting, etc. Read `README.md` alongside `rules.txt` when you need to see these primitives combined into a non-trivial controller, or when extending that specific ruleset.
 - `Examples/Rules/Compressor-Short-Cycle-Guard/` is a small, focused ruleset that suppresses the zone-1 heat request for a fixed window after the compressor stops (mild weather only) to reduce short-cycling, with a cold-weather override. Good minimal example of the timer-armed-suppression pattern and of using a sentinel value on an existing topic instead of a `#` global to track state.
+- `Examples/Rules/KNX-DHW-One-Shot/` is the hot water one-shot that is also built into KNX firmware: a KNX telegram starts a state machine that prepares the operating mode, requests a DHW charge and restores everything afterwards. Example of a ruleset written to be *appended* to other rules (no `System#Boot`, lazily seeded globals, helper blocks defined before their callers) and of bounded verify-and-retry for every command.
 - `Examples/Rules/Compressor-Kickstart-Shift-Bonus/` is a single 15-second polling loop that nudges the zone-1 curve shift: a step-wise bonus against overshoot stops at low load, a short +1 K kick to restart a stopped compressor early, and a return to heat-only after an externally started DHW-only run. Its README lists known issues (relative undo of a nudge, command budget) pinned by tests — a useful counter-example for the async-write and command-budget rules above.

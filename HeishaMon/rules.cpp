@@ -27,6 +27,7 @@
 #include "decode.h"
 #include "HeishaOT.h"
 #include "commands.h"
+#include "HeishaKnx.h"
 
 #define MAXCOMMANDSINBUFFER 10
 #define OPTDATASIZE 20
@@ -137,6 +138,13 @@ static int8_t is_variable(char *text, uint16_t size) {
        (size == strlen_P(PSTR("s0#watthourtotal_2")) && strncmp_P(&text[3], PSTR("watthourtotal_"), 14) == 0)) {
         return size;
     }
+#ifdef USE_KNX
+  } else if(strncmp_P(text, PSTR("knx#"), 4) == 0) {
+    // value of the telegram that started a rule from KNX, e.g. knx#DHWOneShot
+    if(size > 4 && heishaKnxRuleIndex(&text[4], size - 4) >= 0) {
+      return size;
+    }
+#endif
   } else if(text[0] == '$' || text[0] == '#' || text[0] == '@' || text[0] == '%' || text[0] == '?') {
     while(isalnum(text[i])) {
       i++;
@@ -350,6 +358,13 @@ if(strncmp(text, "s0#", 3) == 0 && (size == 9 || size == 13 || size == 18)) {
     if(size == 18 && strnicmp(&text[3], "watthourtotal_", 14) == 0) return size;
 }
 
+#ifdef USE_KNX
+  // rule started by a KNX telegram: only the names KNX can trigger are valid
+  if(strncmp_P(text, PSTR("knx#"), 4) == 0) {
+    return (size > 4 && heishaKnxRuleIndex(&text[4], size - 4) >= 0) ? size : -1;
+  }
+#endif
+
 // Custom event. Make sure it is in a valid format
   if(isalpha(text[0]) || text[0] == '_') {
     uint16_t i = 0;
@@ -497,6 +512,18 @@ static int8_t vm_value_get(struct rules_t *obj) {
     }
     rules_pushnil();
     return 0;
+#ifdef USE_KNX
+  } else if(strncmp_P((const char *)key, PSTR("knx#"), 4) == 0) {
+    float var = 0, nr = 0;
+    if(!knxRuleValue(&key[4], &var)) {
+      rules_pushnil();
+    } else if(modff(var, &nr) == 0) {
+      rules_pushinteger((int)var);
+    } else {
+      rules_pushfloat(var);
+    }
+    return 0;
+#endif
   } else if(key[0] == '@') {
     uint16_t i = 0;
     for(i=0;i<NUMBER_OF_TOPICS;i++) {

@@ -1,0 +1,72 @@
+name: KNX tests and builds
+
+# KNX is an opt-in build (see KNX.md). This workflow runs the host-side KNX
+# tests (the firmware's KNX module and the thelsing/knx stack on a simulated
+# bus) and checks that the firmware compiles with KNX for both boards.
+
+on:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - 'HeishaMon/**'
+      - 'tests/knx/**'
+      - 'tests/modbus/stubs/**'
+      - 'Examples/Rules/KNX-DHW-One-Shot/rules.txt'
+      - 'scripts/build_*_knx.sh'
+      - '.github/workflows/knx.yml'
+  pull_request:
+    paths:
+      - 'HeishaMon/**'
+      - 'tests/knx/**'
+      - 'tests/modbus/stubs/**'
+      - 'Examples/Rules/KNX-DHW-One-Shot/rules.txt'
+      - 'scripts/build_*_knx.sh'
+      - '.github/workflows/knx.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: "http://arduino.esp8266.com/stable/package_esp8266com_index.json https://espressif.github.io/arduino-esp32/package_esp32_dev_index.json"
+
+jobs:
+  knx-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Run KNX tests and scenarios
+        run: python3 tests/knx/run_tests.py
+
+  knx-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install platform
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp8266:esp8266
+          arduino-cli core install esp32:esp32@3.3.11
+
+      - name: Install dependencies
+        run: |
+          arduino-cli lib install ringbuffer pubsubclient arduinojson dallastemperature onewire "Adafruit NeoPixel" "Async TCP"
+          ARDUINO_LIBRARY_ENABLE_UNSAFE_INSTALL=true arduino-cli lib install --git-url https://github.com/eModbus/eModbus.git#8cdbcc9c28efad2ad7fbb140af8fa6c6e69bf0fa
+          # thelsing/knx 1.5.0, not in the Arduino library registry
+          ARDUINO_LIBRARY_ENABLE_UNSAFE_INSTALL=true arduino-cli lib install --git-url https://github.com/thelsing/knx.git#980c047ad7fc5e27bf2fae95e48acde5d5e0b4fd
+
+      - name: Compile sketch with KNX for ESP8266
+        run: bash scripts/build_esp8266_knx.sh
+        shell: bash
+
+      - name: Compile sketch with KNX for ESP32
+        run: bash scripts/build_esp32s3_knx.sh
+        shell: bash

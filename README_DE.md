@@ -431,6 +431,9 @@ Die Reihenfolge der Argumente ist egal. Fehlt eines, oder ist der Pin kein verf�
 **Extra-GPIOs in Regeln verwenden:**
 Die `gpio()`-Regelfunktion funktioniert mit den Extra-GPIO-Pins über ihre physische Pin-Nummer, genauso wie die Relais-Pins.
 
+## KNX-Unterstützung
+HeishaMon (kleine und große Platine) kann die Werte der Wärmepumpe auf KNX-Gruppenadressen senden und Befehle von KNX-Gruppenadressen entgegennehmen, über KNXnet/IP-Routing. Die Einrichtung erfolgt auf der Seite 'KNX' der Weboberfläche, ohne ETS. KNX ist nicht in der Standard-Firmware enthalten: die Firmware muss dafür selbst mit KNX-Unterstützung gebaut werden. Siehe [KNX_DE.md](KNX_DE.md).
+
 ## OpenTherm-Unterstützung
 Wenn deine Heishamon-Platine OpenTherm unterstützt, kann die Software auch verwendet werden, um OpenTherm-Informationen von einem kompatiblen Thermostat über MQTT oder JSON an deine Hausautomatisierung zu übertragen. Wenn du die OpenTherm-Unterstützung in den Einstellungen aktivierst, erscheint ein neuer Tab auf der Webseite mit OpenTherm-Werten. Einige sind vom Typ R(ead) und einige vom Typ W(rite), manche sind beides. Read bedeutet, dass der Thermostat diese Information vom Heishamon lesen kann. Du stellst diese Information über MQTT (oder per Regeln) bereit, indem du diesen Wert im MQTT-Topic 'opentherm/read' aktualisierst. Die Write-Werte sind Informationen vom Thermostat, wie 'roomTemp'. Diese sind im MQTT-Topic 'opentherm/write' verfügbar.
 

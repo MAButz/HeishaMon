@@ -1,0 +1,31 @@
+# Commands to the heat pump can get lost. Every step is checked against the
+# read-back topic and repeated, one command per 30 seconds.
+silent Heatpump_State 1
+silent Operating_Mode_State 0
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+adv 30
+expectcmd SetOperationMode 4
+adv 30
+expectcmd SetOperationMode 4
+set Operating_Mode_State 4
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 600
+expectnone
+set Force_DHW_State 0
+adv 30
+expectcmd SetOperationMode 0
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone
+adv 3600
+expectnone

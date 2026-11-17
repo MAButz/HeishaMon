@@ -1,0 +1,36 @@
+# Heat pump values go to their group addresses, on change only,
+# and can be read from the bus.
+
+config enabled=1
+config pa=1.1.50
+config tx=Main_Outlet_Temp,9.001,1/0/1
+config tx=Heatpump_State,1.001,1/0/2
+config tx=Heat_Power_Consumption,14.056,1/0/3
+config tx=Operating_Mode_State,5.010,1/0/4
+start
+
+set Main_Outlet_Temp 35.5
+set Heatpump_State 1
+set Heat_Power_Consumption 850
+set Operating_Mode_State 4
+expect write 1/0/1 35.5
+expect write 1/0/2 1
+expect write 1/0/3 850
+expect write 1/0/4 4
+expect nothing
+
+# HeishaMon re-reads the heat pump every few seconds; unchanged values stay off the bus
+set Main_Outlet_Temp 35.5
+set Heatpump_State 1
+expect nothing
+
+set Main_Outlet_Temp 36
+expect write 1/0/1 36
+expect nothing
+
+# a visualisation asks for the current values
+read 1/0/1
+expect response 1/0/1 36
+read 1/0/3
+expect response 1/0/3 850
+expect nothing

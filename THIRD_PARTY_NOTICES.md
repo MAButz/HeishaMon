@@ -30,5 +30,8 @@ These are not part of this repository. The build (see [LIBSUSED.md](LIBSUSED.md)
 | Adafruit NeoPixel (large board only) | LGPL-3.0 |
 | Async TCP by ESP32Async (large board only) | LGPL-3.0 |
 | eModbus by Michael Harwerth, Bert Melis and contributors (large board only) | MIT |
+| knx by Thomas Kunze and contributors (only in firmware built with KNX support, see [KNX.md](KNX.md)) | GPL-3.0 |
 
 The LGPL libraries let anyone who receives a firmware binary rebuild it against a modified version of those libraries. The complete HeishaMon source code and build instructions in this repository allow exactly that. If you distribute a modified firmware binary, also publish the matching source code.
+
+The standard firmware does not contain the GPL-3.0 licensed KNX stack. A firmware binary built with KNX support (`-DUSE_KNX`) is a combined work of HeishaMon and that stack and may only be distributed under the terms of the GPL-3.0; the MPL-2.0 allows this for the HeishaMon files (section 3.3).

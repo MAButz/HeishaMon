@@ -1,0 +1,39 @@
+# A 0 on the group address stops a running charge and restores the mode.
+silent Heatpump_State 1
+silent Operating_Mode_State 0
+silent Force_DHW_State 0
+
+# nothing running: a 0 does nothing
+knx DHWOneShot 0
+expectnone
+
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+set Operating_Mode_State 4
+adv 30
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 300
+expectnone
+knx DHWOneShot 0
+expectcmd SetForceDHW 0
+set Force_DHW_State 0
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone
+
+# cancel while still preparing: no force request was sent yet
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+knx DHWOneShot 0
+expectnone
+set Operating_Mode_State 4
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone
+adv 3600
+expectnone

@@ -1,0 +1,505 @@
+// Connects HeishaKnx to the firmware: network (WiFi/Ethernet multicast), the
+// configuration file on LittleFS, the heat pump commands and the web interface.
+
+#if defined(USE_KNX) && (defined(ESP8266) || defined(ESP32))
+
+#include "webfunctions.h" // settingsStruct, WiFi/ETH, LittleFS, log_message
+#include "HeishaKnx.h"
+#include "HeishaKnxRules.h"
+#include "commands.h"
+#include "rules.h"
+#include "src/common/timerqueue.h"
+#include "src/common/webserver.h"
+
+#include <WiFiUdp.h>
+#include <knx.h>
+
+#ifndef KNX_NO_PRINT
+  // On the ESP8266 the debug output of the stack would go to the heat pump's serial port.
+  #error "Build with -DKNX_NO_PRINT"
+#endif
+
+extern settingsStruct heishamonSettings;
+bool send_command(byte *command, int length);
+
+#define KNX_CONFIG_NEW "/knx.new"
+#define KNX_CONFIG_BAD "/knx.bad"
+#define KNX_FILE_CHUNK 128
+
+// ---- platform: the stack's view of the ESP ---------------------------------------
+
+static IPAddress knxLocalIP() {
+#ifdef ESP32
+  if (ETH.connected() && ETH.hasIP()) {
+    return ETH.localIP();
+  }
+#endif
+  return WiFi.localIP();
+}
+
+static bool knxNetworkUp() {
+#ifdef ESP32
+  if (ETH.connected() && ETH.hasIP()) {
+    return true;
+  }
+#endif
+  return WiFi.status() == WL_CONNECTED;
+}
+
+static IPAddress toIPAddress(uint32_t address) { // stack: first octet in the high byte
+  return IPAddress((uint8_t)(address >> 24), (uint8_t)(address >> 16), (uint8_t)(address >> 8), (uint8_t)address);
+}
+
+class HeishaKnxPlatform : public Platform {
+  public:
+    HeishaKnxPlatform() {
+      _memorySize = HeishaKnx::tableMemorySize();
+      _memory = (uint8_t *)calloc(_memorySize, 1);
+    }
+    bool ready() const { return _memory != nullptr; }
+
+    uint32_t currentIpAddress() override { return (uint32_t)knxLocalIP(); }
+    uint32_t currentSubnetMask() override { return (uint32_t)WiFi.subnetMask(); }
+    uint32_t currentDefaultGateway() override { return (uint32_t)WiFi.gatewayIP(); }
+    void macAddress(uint8_t *data) override { WiFi.macAddress(data); }
+
+    uint32_t uniqueSerialNumber() override {
+#ifdef ESP8266
+      return ESP.getChipId();
+#else
+      uint64_t mac = ESP.getEfuseMac();
+      return (uint32_t)(mac >> 32) ^ (uint32_t)mac;
+#endif
+    }
+
+    void restart() override { ESP.restart(); }
+
+    // The stack can not continue. Take the configuration out of the way so the
+    // device does not end up in a reboot loop, then restart.
+    void fatalError() override {
+      log_message((char *)"KNX: fatal error in the KNX stack, disabling KNX and restarting");
+      LittleFS.remove(KNX_CONFIG_BAD);
+      LittleFS.rename(HEISHA_KNX_CONFIG_FILE, KNX_CONFIG_BAD);
+      delay(200);
+      ESP.restart();
+      while (true) {
+        delay(100);
+      }
+    }
+
+    void setupMultiCast(uint32_t addr, uint16_t port) override {
+      _multicast = toIPAddress(addr);
+      _port = port;
+#ifdef ESP8266
+      _udp.beginMulticast(knxLocalIP(), _multicast, port);
+#else
+      _udp.beginMulticast(_multicast, port);
+#endif
+    }
+
+    void closeMultiCast() override { _udp.stop(); }
+
+    bool sendBytesMultiCast(uint8_t *buffer, uint16_t len) override {
+#ifdef ESP8266
+      if (!_udp.beginPacketMulticast(_multicast, _port, knxLocalIP())) {
+        return false;
+      }
+#else
+      if (!_udp.beginMulticastPacket()) {
+        return false;
+      }
+#endif
+      _udp.write(buffer, len);
+      return _udp.endPacket() == 1;
+    }
+
+    int readBytesMultiCast(uint8_t *buffer, uint16_t maxLen, uint32_t &srcAddr, uint16_t &srcPort) override {
+      int len = _udp.parsePacket();
+      if (len <= 0) {
+        return 0;
+      }
+      if (len > maxLen) {
+        return 0; // not a KNX telegram; the next parsePacket() drops it
+      }
+      len = _udp.read(buffer, len);
+      IPAddress remote = _udp.remoteIP();
+      srcAddr = ((uint32_t)remote[0] << 24) | ((uint32_t)remote[1] << 16) | ((uint32_t)remote[2] << 8) | remote[3];
+      srcPort = _udp.remotePort();
+      return len > 0 ? len : 0;
+    }
+
+    bool sendBytesUniCast(uint32_t addr, uint16_t port, uint8_t *buffer, uint16_t len) override {
+      if (_udp.beginPacket(toIPAddress(addr), port) != 1) {
+        return false;
+      }
+      _udp.write(buffer, len);
+      return _udp.endPacket() == 1;
+    }
+
+    // The stack's tables live in RAM: they are rebuilt from /knx.txt at every boot,
+    // so nothing has to be written to flash.
+    uint8_t *getEepromBuffer(uint32_t size) override { return _memory; }
+    void commitToEeprom() override {}
+    size_t getNonVolatileMemorySize() override { return _memorySize; }
+
+  private:
+    WiFiUDP _udp;
+    IPAddress _multicast;
+    uint16_t _port = 0;
+    uint8_t *_memory = nullptr;
+    size_t _memorySize = 0;
+};
+
+// ---- device ------------------------------------------------------------------------
+
+static HeishaKnx *knx = nullptr;
+static bool knxStartTried = false; // one attempt per switching on, see knxLoop()
+static char knxStartError[64] = "";
+static uint32_t knxAddress = 0; // IP address the multicast group was joined with
+
+static void knxLog(const char *message) {
+  log_message((char *)message);
+}
+
+// Last value received for each rule trigger (knx#<name> in the rules).
+static float knxRuleValues[HEISHA_KNX_RULE_COUNT];
+static uint16_t knxRuleReceived = 0; // bit per rule trigger
+
+bool knxRuleValue(const char *name, float *value) {
+  int index = heishaKnxRuleIndex(name, strlen(name));
+  if (index < 0 || (knxRuleReceived & (1U << index)) == 0) {
+    return false;
+  }
+  *value = knxRuleValues[index];
+  return true;
+}
+
+// A telegram arrived on a group address that is linked to a command.
+static void knxCommand(uint16_t id, const char *value) {
+  char name[32];
+  char msg[32];
+  char text[96];
+  if (!heishaKnxName(id, name, sizeof(name))) {
+    return;
+  }
+  snprintf(msg, sizeof(msg), "%s", value);
+  if (HEISHA_KNX_ID_TABLE(id) == HEISHA_KNX_TABLE_RULE) {
+    // not a heat pump command: start the rule block "on knx#<name>"
+    uint8_t index = HEISHA_KNX_ID_INDEX(id);
+    knxRuleValues[index] = atof(msg);
+    knxRuleReceived |= (uint16_t)(1U << index);
+    snprintf_P(text, sizeof(text), PSTR("KNX: received %s %s, starting rule knx#%s"), name, msg, name);
+    log_message(text);
+    rules_event_cb("knx#", name);
+    return;
+  }
+  snprintf_P(text, sizeof(text), PSTR("KNX: received %s %s"), name, msg);
+  log_message(text);
+  send_heatpump_command(name, msg, send_command, log_message, heishamonSettings.optionalPCB);
+}
+
+// Reads a configuration file into cfg. With err == nullptr mistakes are skipped.
+static bool knxReadConfig(const char *filename, HeishaKnxConfig &cfg, char *err, size_t errLen) {
+  File file = LittleFS.open(filename, "r");
+  if (!file) {
+    if (err != nullptr) {
+      snprintf_P(err, errLen, PSTR("can not open %s"), filename);
+    }
+    return false;
+  }
+  char line[96];
+  char message[72];
+  unsigned int lineNumber = 0;
+  bool ok = true;
+  while (ok && file.available()) {
+    size_t len = file.readBytesUntil('\n', line, sizeof(line) - 1);
+    line[len] = '\0';
+    lineNumber++;
+    if (len == sizeof(line) - 1) {
+      snprintf_P(message, sizeof(message), PSTR("line too long"));
+      ok = false;
+    } else {
+      ok = heishaKnxParseLine(cfg, line, heishaKnxResolve, message, sizeof(message));
+    }
+    if (!ok && err != nullptr) {
+      snprintf_P(err, errLen, PSTR("line %u: %s"), lineNumber, message);
+    }
+  }
+  file.close();
+  return ok;
+}
+
+// True if the device restarted because of an exception or a watchdog
+// (the same reset reasons that keep the rules from loading, see setup()).
+static bool knxBootAfterCrash() {
+#if defined(ESP8266)
+  rst_info *info = ESP.getResetInfoPtr();
+  return info->reason > 0 && info->reason < 4;
+#else
+  esp_reset_reason_t reason = esp_reset_reason();
+  return reason > 3 && reason < 12;
+#endif
+}
+
+// Starts KNX if it is enabled in the settings. Without /knx.txt the device starts with
+// the default individual address and no group addresses.
+void knxSetup() {
+  if (knx != nullptr || knxStartTried || !heishamonSettings.knx) {
+    return;
+  }
+  knxStartTried = true;
+  knxStartError[0] = '\0';
+  HeishaKnxConfig *cfg = new HeishaKnxConfig();
+  if (LittleFS.exists(HEISHA_KNX_CONFIG_FILE) && !knxReadConfig(HEISHA_KNX_CONFIG_FILE, *cfg, knxStartError, sizeof(knxStartError))) {
+    // e.g. a value that no longer exists after a firmware update
+    char text[96];
+    snprintf_P(text, sizeof(text), PSTR("KNX: not started, %s: %s"), HEISHA_KNX_CONFIG_FILE, knxStartError);
+    log_message(text);
+    delete cfg;
+    return;
+  }
+  if (knxBootAfterCrash()) {
+    // Same protection as for the rules: after a crash KNX stays off for this boot,
+    // so the web interface is reachable to change the configuration or the firmware.
+    // A normal restart starts KNX again.
+    snprintf_P(knxStartError, sizeof(knxStartError), PSTR("not started after a crash, restart to try again"));
+    log_message((char *)"KNX: not started because the last reset was a crash");
+  } else {
+    HeishaKnxPlatform *platform = new HeishaKnxPlatform();
+    if (!platform->ready()) {
+      snprintf_P(knxStartError, sizeof(knxStartError), PSTR("out of memory"));
+      delete platform;
+    } else {
+      knx = new HeishaKnx(*platform, knxCommand, knxLog);
+      if (!knx->begin(*cfg)) {
+        snprintf(knxStartError, sizeof(knxStartError), "%s", knx->lastError());
+      }
+    }
+  }
+  delete cfg;
+}
+
+void knxLoop() {
+  if (!heishamonSettings.knx) {
+    // switched off in the settings: leave the bus; the KNX device itself stays until the next restart
+    if (knx != nullptr && knx->networkUp()) {
+      knx->network(false);
+    }
+    knxStartTried = false;
+    return;
+  }
+  if (knx == nullptr) {
+    knxSetup(); // switched on in the settings after boot
+  }
+  if (knx == nullptr || !knx->running()) {
+    return;
+  }
+  bool up = knxNetworkUp();
+  uint32_t address = up ? (uint32_t)knxLocalIP() : 0;
+  if (knx->networkUp() && address != knxAddress) {
+    knx->network(false); // lost the network or got another address: join again
+  }
+  if (up && !knx->networkUp()) {
+    knxAddress = address;
+    knx->network(true);
+  }
+  knx->loop();
+}
+
+void knxPublish(uint8_t table, unsigned int index, const char *value) {
+  if (knx != nullptr) {
+    knx->publish(HEISHA_KNX_ID(table, index), value);
+  }
+}
+
+// ---- web -----------------------------------------------------------------------------
+
+// GET /knxdata: {"status": {...}, "values": [[name, dpt], ...], "commands": [[name, dpt], ...]}
+int handleKnxData(struct webserver_t *client) {
+  const unsigned int parts = heishaKnxNamesJsonParts();
+
+  if (client->content == 0) {
+    char pa[16];
+    char head[320];
+    heishaKnxFormatPA(knx != nullptr ? knx->individualAddress() : HEISHA_KNX_DEFAULT_PA, pa, sizeof(pa));
+    const char *state = "disabled";
+    if (!heishamonSettings.knx) {
+      state = "disabled";
+    } else if (knx != nullptr && knx->running()) {
+      state = knx->networkUp() ? "running" : "waiting for network";
+    } else if (knxStartError[0] != '\0') {
+      state = "error";
+    }
+    int len = snprintf_P(head, sizeof(head),
+                         PSTR("{\"status\":{\"state\":\"%s\",\"error\":\"%s\",\"enabled\":%d,\"pa\":\"%s\",\"tx\":%u,\"rx\":%u,\"sent\":%lu,\"received\":%lu,\"errors\":%lu,\"maxtx\":%d,\"maxrx\":%d},"),
+                         state, knxStartError, heishamonSettings.knx ? 1 : 0, pa,
+                         knx != nullptr ? (unsigned)knx->txCount() : 0U, knx != nullptr ? (unsigned)knx->rxCount() : 0U,
+                         knx != nullptr ? (unsigned long)knx->telegramsSent() : 0UL, knx != nullptr ? (unsigned long)knx->telegramsReceived() : 0UL,
+                         knx != nullptr ? (unsigned long)knx->conversionErrors() : 0UL, HEISHA_KNX_MAX_TX, HEISHA_KNX_MAX_RX);
+    webserver_send(client, 200, (char *)"application/json", 0);
+    webserver_send_content(client, head, len);
+  } else if (client->content <= parts) {
+    char part[HEISHA_KNX_JSON_PART_SIZE];
+    size_t len = heishaKnxNamesJson(client->content - 1, part, sizeof(part));
+    webserver_send_content(client, part, len);
+  } else if (client->content == parts + 1) {
+    webserver_send_content_P(client, PSTR("}"), 1);
+  }
+  return 0; // sending nothing ends the response
+}
+// GET /knxconfig: the configuration file as it is
+int handleKnxConfig(struct webserver_t *client) {
+  if (client->content == 0) {
+    webserver_send(client, 200, (char *)"text/plain", 0);
+    return 0;
+  }
+  File file = LittleFS.open(HEISHA_KNX_CONFIG_FILE, "r");
+  if (!file) {
+    if (client->content == 1) {
+      webserver_send_content_P(client, PSTR("enabled=0\n"), 10);
+    }
+    return 0;
+  }
+  char buffer[KNX_FILE_CHUNK];
+  size_t len = 0;
+  if (file.seek((client->content - 1) * KNX_FILE_CHUNK, SeekSet)) {
+    len = file.readBytes(buffer, sizeof(buffer));
+  }
+  file.close();
+  if (len > 0) {
+    webserver_send_content(client, buffer, len);
+  }
+  return 0;
+}
+
+// POST /saveknx: the new file arrives in pieces, is checked and then replaces the old one.
+void knxSaveBegin(struct webserver_t *client) {
+  LittleFS.remove(KNX_CONFIG_NEW);
+  client->userdata = new File(LittleFS.open(KNX_CONFIG_NEW, "w"));
+}
+
+void knxSaveData(struct webserver_t *client, const unsigned char *data, unsigned int len) {
+  File *file = (File *)client->userdata;
+  if (file != nullptr && *file && len > 0) {
+    file->write(data, len);
+  }
+}
+
+void knxSaveAbort(struct webserver_t *client) {
+  File *file = (File *)client->userdata;
+  if (file != nullptr) {
+    if (*file) {
+      file->close();
+    }
+    delete file;
+    client->userdata = NULL;
+  }
+}
+
+int knxSaveEnd(struct webserver_t *client) {
+  if (client->content != 0) {
+    return 0;
+  }
+  bool written = (client->userdata != NULL) && (bool)(*(File *)client->userdata);
+  knxSaveAbort(client); // closes the file
+
+  char err[96] = "";
+  bool ok = written;
+  if (!written) {
+    snprintf_P(err, sizeof(err), PSTR("could not write the file"));
+  } else {
+    HeishaKnxConfig *cfg = new HeishaKnxConfig();
+    ok = knxReadConfig(KNX_CONFIG_NEW, *cfg, err, sizeof(err));
+    delete cfg;
+  }
+  if (ok) {
+    LittleFS.remove(HEISHA_KNX_CONFIG_FILE);
+    ok = LittleFS.rename(KNX_CONFIG_NEW, HEISHA_KNX_CONFIG_FILE);
+    if (!ok) {
+      snprintf_P(err, sizeof(err), PSTR("could not store the file"));
+    }
+  } else {
+    LittleFS.remove(KNX_CONFIG_NEW);
+  }
+
+  char body[112];
+  int len;
+  if (ok) {
+    len = snprintf_P(body, sizeof(body), PSTR("OK"));
+    log_message((char *)"KNX: configuration saved, restarting");
+    timerqueue_insert(2, 0, -2); // restart: the KNX device is built once, at boot
+  } else {
+    len = snprintf_P(body, sizeof(body), PSTR("ERROR: %s"), err);
+  }
+  webserver_send(client, 200, (char *)"text/plain", 0);
+  webserver_send_content(client, body, len);
+  return 0;
+}
+
+// POST /knxaddrules: add the built-in hot water one-shot rules to the device's rules.
+// The new file goes through the normal rules check; if it is refused the old rules stay.
+int knxAddRules(struct webserver_t *client) {
+  if (client->content != 0) {
+    return 0;
+  }
+  const size_t markerLen = strlen_P(knxDhwOneShotMarker);
+  char marker[32];
+  char line[160];
+  strncpy_P(marker, knxDhwOneShotMarker, sizeof(marker) - 1);
+  marker[sizeof(marker) - 1] = '\0';
+  bool present = false;
+  bool ok = true;
+
+  LittleFS.remove("/rules.new");
+  File out = LittleFS.open("/rules.new", "w");
+  File in = LittleFS.open("/rules.txt", "r");
+  if (!out) {
+    ok = false;
+  }
+  if (ok && in) { // copy the existing rules, looking for the one-shot rules on the way
+    while (in.available()) {
+      size_t len = in.readBytesUntil('\n', line, sizeof(line) - 1);
+      line[len] = '\0';
+      if (strncmp(line, marker, markerLen) == 0) {
+        present = true;
+      }
+      out.write((const uint8_t *)line, len);
+      if (len < sizeof(line) - 1) {
+        out.write((uint8_t)'\n'); // a full buffer is the first part of a longer line
+      }
+    }
+  }
+  if (in) {
+    in.close();
+  }
+  if (ok && !present) {
+    const size_t rulesLen = strlen_P(knxDhwOneShotRules);
+    for (size_t pos = 0; pos < rulesLen; pos += sizeof(line)) {
+      size_t len = rulesLen - pos < sizeof(line) ? rulesLen - pos : sizeof(line);
+      memcpy_P(line, knxDhwOneShotRules + pos, len);
+      ok = ok && out.write((const uint8_t *)line, len) == len;
+    }
+  }
+  if (out) {
+    out.close();
+  }
+
+  char body[96];
+  int len;
+  if (!ok) {
+    LittleFS.remove("/rules.new");
+    len = snprintf_P(body, sizeof(body), PSTR("ERROR: could not write the rules file"));
+  } else if (present) {
+    LittleFS.remove("/rules.new");
+    len = snprintf_P(body, sizeof(body), PSTR("OK: the rules are already installed"));
+  } else {
+    timerqueue_insert(0, 1, -4); // load /rules.new like a ruleset saved on the Rules page
+    len = snprintf_P(body, sizeof(body), PSTR("OK: rules added"));
+    log_message((char *)"KNX: hot water one-shot rules added");
+  }
+  webserver_send(client, 200, (char *)"text/plain", 0);
+  webserver_send_content(client, body, len);
+  return 0;
+}
+
+#endif // USE_KNX

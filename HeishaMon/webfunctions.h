@@ -67,6 +67,9 @@ struct settingsStruct {
   bool logSerial1 = true; //log to serial1 (gpio2) from start
   bool opentherm = false; //opentherm enable flag
   bool hotspot = true; //enable wifi hotspot when wifi is not connected
+#ifdef USE_KNX
+  bool knx = false; //knx (KNXnet/IP routing) enable flag, the group addresses are in /knx.txt
+#endif
 #ifdef ESP32
   bool proxy = true; //cztaw proxy port enable flag
   bool ethernet = true; //probe for W5500 ethernet module at boot (disable on boards without it)
@@ -108,6 +111,9 @@ int getSettingsJson(struct webserver_t *client, settingsStruct *heishamonSetting
 
 #ifdef ESP32
 int handleModbus(struct webserver_t *client);
+#endif
+#ifdef USE_KNX
+int handleKnx(struct webserver_t *client);
 #endif
 int handleSettings(struct webserver_t *client);
 int saveSettings(struct webserver_t *client, settingsStruct *heishamonSettings);

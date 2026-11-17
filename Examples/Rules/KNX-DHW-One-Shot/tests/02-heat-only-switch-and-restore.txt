@@ -1,0 +1,26 @@
+# Heat only (0): switch to Heat+DHW (4) first, charge, then go back to
+# heat only once the pump reports the charge as finished.
+silent Heatpump_State 1
+silent Operating_Mode_State 0
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+set Operating_Mode_State 4
+adv 30
+expectcmd SetForceDHW 1
+set Force_DHW_State 1
+adv 1200
+expectnone
+set Force_DHW_State 0
+expectnone
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone
+adv 3600
+expectnone
+
+# and it can be started again
+knx DHWOneShot 1
+expectcmd SetOperationMode 4

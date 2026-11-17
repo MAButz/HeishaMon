@@ -1,0 +1,41 @@
+# The pump never starts the charge (for example because the tank is hot):
+# give up after four repeats and restore the mode.
+silent Heatpump_State 1
+silent Operating_Mode_State 0
+silent Force_DHW_State 0
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+set Operating_Mode_State 4
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectcmd SetForceDHW 1
+adv 30
+expectnone
+adv 30
+expectcmd SetOperationMode 0
+set Operating_Mode_State 0
+adv 30
+expectnone
+
+# the mode change itself is refused: six attempts, then idle again
+knx DHWOneShot 1
+expectcmd SetOperationMode 4
+adv 150
+expectcmd SetOperationMode 4
+expectcmd SetOperationMode 4
+expectcmd SetOperationMode 4
+expectcmd SetOperationMode 4
+expectcmd SetOperationMode 4
+adv 60
+expectnone
+adv 3600
+expectnone
+knx DHWOneShot 1
+expectcmd SetOperationMode 4

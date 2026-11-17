@@ -1,6 +1,7 @@
 #include "decode.h"
 #include "commands.h"
 #include "rules.h"
+#include "HeishaKnx.h"
 #include "src/common/progmem.h"
 
 void websocket_write_all(char *data, uint16_t data_len);
@@ -344,6 +345,9 @@ void decode_heatpump_data(char* data, char* actData, PubSubClient &mqtt_client, 
       log_message(log_msg);
       sprintf_P(mqtt_topic, PSTR("%s/%s/%s"), mqtt_topic_base, mqtt_topic_values, topics[Topic_Number]);
       mqtt_client.publish(mqtt_topic, Topic_Value.c_str(), MQTT_RETAIN_VALUES);
+#ifdef USE_KNX
+      knxPublish(HEISHA_KNX_TABLE_TOP, Topic_Number, Topic_Value.c_str());
+#endif
     }
   }
   memcpy(actData, data, DATASIZE);
@@ -390,6 +394,9 @@ void decode_heatpump_data_extra(char* data, char* actDataExtra, PubSubClient &mq
       log_message(log_msg);
       sprintf_P(mqtt_topic, PSTR("%s/%s/%s"), mqtt_topic_base, mqtt_topic_xvalues, xtopics[Topic_Number]);
       mqtt_client.publish(mqtt_topic, Topic_Value.c_str(), MQTT_RETAIN_VALUES);
+#ifdef USE_KNX
+      knxPublish(HEISHA_KNX_TABLE_XTOP, Topic_Number, Topic_Value.c_str());
+#endif
     }
   }
   memcpy(actDataExtra, data, DATASIZE);
@@ -432,6 +439,9 @@ void decode_optional_heatpump_data(char* data, char* actOptData, PubSubClient & 
       log_message(log_msg);
       sprintf_P(mqtt_topic, PSTR("%s/%s/%s"), mqtt_topic_base, mqtt_topic_pcbvalues, optTopics[Topic_Number]);
       mqtt_client.publish(mqtt_topic, Topic_Value.c_str(), MQTT_RETAIN_VALUES);
+#ifdef USE_KNX
+      knxPublish(HEISHA_KNX_TABLE_OPT, Topic_Number, Topic_Value.c_str());
+#endif
 
     }
   }

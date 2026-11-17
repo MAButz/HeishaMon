@@ -49,6 +49,7 @@
 #include "src/common/strnicmp.h"
 
 #include "valid_names.h"
+#include "HeishaKnx.h" /* only HEISHA_KNX_RULE_NAMES, the rule blocks KNX can start */
 
 /* ---------- host stubs required by the engine ---------- */
 
@@ -165,6 +166,17 @@ static std::string lc(const std::string &s) {
   return r;
 }
 
+/* knx#<name>: rule blocks a KNX telegram can start, and the value it carried */
+static const char *const knx_rule_names[] = { HEISHA_KNX_RULE_NAMES };
+static std::map<std::string, std::string> knx_values;
+
+static bool valid_knx(const char *name, size_t len) {
+  for(size_t i = 0; i < sizeof(knx_rule_names) / sizeof(knx_rule_names[0]); i++) {
+    if(strlen(knx_rule_names[i]) == len && strncmp(name, knx_rule_names[i], len) == 0) return true;
+  }
+  return false;
+}
+
 static bool valid_at(const char *name, size_t len) {
   for(int i = 0; valid_at_names[i] != 0; i++) {
     if(strlen(valid_at_names[i]) == len &&
@@ -181,6 +193,10 @@ static int8_t is_variable_cb(char *text, uint16_t size) {
     return 24;
   } else if(strncmp(text, "s0#", 3) == 0) {
     return size;
+  } else if(strncmp(text, "knx#", 4) == 0) {
+    if(size > 4 && valid_knx(&text[4], size - 4)) return (int8_t)size;
+    fprintf(stderr, "!!! unknown knx# name: %.*s\n", size, text);
+    return -1;
   } else if(text[0] == '$' || text[0] == '#' || text[0] == '@' || text[0] == '%' || text[0] == '?') {
     /* like the device glue: $/#/% names are alnum only (no underscores) */
     while(isalnum((unsigned char)text[i])) i++;
@@ -208,6 +224,11 @@ static int8_t is_event_cb(char *text, uint16_t size) {
     return -1;
   }
   if(size == strlen("ds18b20#2800000000000000") && strncmp(text, "ds18b20#", 8) == 0) return 24;
+  if(strncmp(text, "knx#", 4) == 0) {
+    if(size > 4 && valid_knx(&text[4], size - 4)) return (int8_t)size;
+    fprintf(stderr, "!!! unknown knx# event: %.*s\n", size, text);
+    return -1;
+  }
   if(isalpha((unsigned char)text[0]) || text[0] == '_') {
     uint16_t i = 0;
     while(i < size && (isalnum((unsigned char)text[i]) || text[i] == '_' || text[i] == '#')) i++;
@@ -270,6 +291,12 @@ static int8_t vm_value_get(struct rules_t *obj) {
       rules_pushnil();
       return 0;
     }
+    push_topic_str(it->second.c_str());
+    return 0;
+  }
+  if(strncmp(key, "knx#", 4) == 0) {
+    auto it = knx_values.find(&key[4]);
+    if(it == knx_values.end()) { rules_pushnil(); return 0; }
     push_topic_str(it->second.c_str());
     return 0;
   }
@@ -493,6 +520,12 @@ int main(int argc, char **argv) {
       set_topic(a1, a2, true);
     } else if(strcmp(cmd, "silent") == 0) {
       set_topic(a1, a2, false);
+    } else if(strcmp(cmd, "knx") == 0) {
+      /* a KNX telegram for a rule trigger: every telegram fires, also with an unchanged value */
+      if(!valid_knx(a1, strlen(a1))) return fail("unknown knx rule trigger %s", a1);
+      knx_values[a1] = a2;
+      printf("[t=%.0f] KNX %s -> %s\n", vclock, a1, a2);
+      fire_event((std::string("knx#") + a1).c_str());
     } else if(strcmp(cmd, "adv") == 0) {
       advance(atof(a1));
     } else if(strcmp(cmd, "time") == 0) {

@@ -48,6 +48,7 @@
 #ifdef ESP32
 #include "HeishaModbusServer.h"
 #endif
+#include "HeishaKnx.h" // empty unless built with -DUSE_KNX
 
 DNSServer dnsServer;
 
@@ -1155,6 +1156,19 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
         } else if (strcmp_P((char *)dat, PSTR("/modbus")) == 0) {
           client->route = 200;
 #endif
+#ifdef USE_KNX
+        } else if (strcmp_P((char *)dat, PSTR("/knx")) == 0) {
+          client->route = 210;
+        } else if (strcmp_P((char *)dat, PSTR("/knxdata")) == 0) {
+          client->route = 211;
+        } else if (strcmp_P((char *)dat, PSTR("/knxconfig")) == 0) {
+          client->route = 212;
+        } else if ((client->route == 110) && (strcmp_P((char *)dat, PSTR("/saveknx")) == 0)) { // POST only
+          client->route = 213;
+          knxSaveBegin(client);
+        } else if ((client->route == 110) && (strcmp_P((char *)dat, PSTR("/knxaddrules")) == 0)) { // POST only
+          client->route = 214;
+#endif
         } else if (strcmp_P((char *)dat, PSTR("/json")) == 0) {
           client->route = 20;
         } else if (strcmp_P((char *)dat, PSTR("/reboot")) == 0) {
@@ -1412,6 +1426,17 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
                 f->write(args->value, args->len);
               }
             } break;
+#ifdef USE_KNX
+          case 213: {
+              if (strcmp_P((char *)args->name, PSTR("config")) == 0) {
+                knxSaveData(client, args->value, args->len);
+              }
+              return 0;
+            } break;
+          case 214: {
+              return 0;
+            } break;
+#endif
 #ifdef TLS_SUPPORT            
           case 165: {
               File *f = (File *)client->userdata;
@@ -1442,6 +1467,23 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
 #ifdef ESP32
           case 200: {
               return handleModbus(client);
+            } break;
+#endif
+#ifdef USE_KNX
+          case 210: {
+              return handleKnx(client);
+            } break;
+          case 211: {
+              return handleKnxData(client);
+            } break;
+          case 212: {
+              return handleKnxConfig(client);
+            } break;
+          case 213: {
+              return knxSaveEnd(client);
+            } break;
+          case 214: {
+              return knxAddRules(client);
             } break;
 #endif
           case 20: {
@@ -1686,6 +1728,11 @@ int8_t webserver_cb(struct webserver_t *client, void *dat) {
                 free(client->userdata);
               }
             } break;
+#ifdef USE_KNX
+          case 213: {
+              knxSaveAbort(client); // connection closed before the file was complete
+            } break;
+#endif
           case 110: {
               struct websettings_t *tmp = NULL;
               while (client->userdata) {
@@ -2061,6 +2108,11 @@ void setup() {
   modbusServer.configure(heishamonSettings.modbus, heishamonSettings.optionalPCB, heishamonSettings.modbusWrites, heishamonSettings.listenonly);
 #endif
 
+#ifdef USE_KNX
+  loggingSerial.println(F("Setup KNX..."));
+  knxSetup();
+#endif
+
   loggingSerial.println(F("Setup HTTP..."));
   setupHttp();
 
@@ -2210,6 +2262,10 @@ void loop() {
 #endif
 
   mqtt_client.loop();
+
+#ifdef USE_KNX
+  knxLoop();
+#endif
 
   if (heishamonSettings.opentherm) {
     HeishaOTLoop(actData, mqtt_client, heishamonSettings.mqtt_topic_base);

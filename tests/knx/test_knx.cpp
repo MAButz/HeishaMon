@@ -219,8 +219,7 @@ static void suiteText() {
     "tx=Main_Outlet_Temp,9.001,1/2/3\n"
     "tx = TOP0 , 1.001 , 1/2/4\n"
     "rx=SetDHWTemp,9.001,1/3/1\n");
-  CHECK(cfg.enabled);
-  CHECK_EQ(cfg.pa, (uint16_t)0x121E);
+  CHECK_EQ(cfg.pa, (uint16_t)0x121E); // the line "enabled=" is accepted and ignored
   CHECK_EQ((int)cfg.txCount, 2);
   CHECK_EQ((int)cfg.rxCount, 1);
   CHECK_EQ(cfg.tx[0].id, (uint16_t)HEISHA_KNX_ID(HEISHA_KNX_TABLE_TOP, 6));
@@ -230,7 +229,6 @@ static void suiteText() {
   CHECK_EQ(cfg.rx[0].ga, (uint16_t)0x0B01);
 
   HeishaKnxConfig defaults = parse("");
-  CHECK(!defaults.enabled);
   CHECK_EQ(defaults.pa, (uint16_t)HEISHA_KNX_DEFAULT_PA);
 
   CHECK_EQ(parseError("enabled=1\ntx=Nope,9.001,1/2/3\n"), "line 2: unknown value 'Nope'");
@@ -238,10 +236,20 @@ static void suiteText() {
   CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.000,1/2/3\n"), "line 1: unsupported datapoint type '9.000'");
   CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001,1/2/300\n"), "line 1: invalid group address '1/2/300'");
   CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001,1/2/3,x\n"), "line 1: invalid group address '1/2/3'");
-  CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001\n"), "line 1: invalid group address '9.001'");
+  // missing and empty fields are named, and the message never quotes another field
+  CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001\n"), "line 1: no group address");
+  CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001,\n"), "line 1: no group address");
+  CHECK_EQ(parseError("tx=,9.001,1/2/3\n"), "line 1: no value selected");
+  CHECK_EQ(parseError("rx=,1.001,1/2/3\n"), "line 1: no command selected");
+  CHECK_EQ(parseError("tx=Main_Outlet_Temp,,1/2/3\n"), "line 1: no datapoint type");
+  CHECK_EQ(parseError("tx=Main_Outlet_Temp\n"), "line 1: no datapoint type");
+  CHECK_EQ(parseError("tx=A_name_that_is_much_longer_than_any_value_HeishaMon_knows,9.001,1/2/3\n"),
+           "line 1: unknown value 'A_name_that_is_much_longer_than_any_value_Heish'");
+  CHECK_EQ(parseError("rx=SetCurves,1.001,1/2/3\n"), "line 1: unknown command 'SetCurves'");
+  CHECK_EQ(parseError("rx=Main_Outlet_Temp,9.001,1/2/3\n"), "line 1: unknown command 'Main_Outlet_Temp'");
+  CHECK_EQ(parseError("tx=SetDHWTemp,9.001,1/2/3\n"), "line 1: unknown value 'SetDHWTemp'");
   CHECK_EQ(parseError("tx=Main_Outlet_Temp,9.001,1/2/3\nrx=SetDHWTemp,9.001,1/2/3\n"), "line 2: group address is used more than once '1/2/3'");
   CHECK_EQ(parseError("pa=1.2\n"), "line 1: invalid individual address (use area.line.device, for example 1.1.250)");
-  CHECK_EQ(parseError("enabled=yes\n"), "line 1: enabled must be 0 or 1");
   CHECK_EQ(parseError("foo=1\n"), "line 1: unknown setting");
   CHECK_EQ(parseError("hello\n"), "line 1: expected key=value");
 
@@ -279,7 +287,8 @@ static const char *deviceConfig =
   "rx=SetQuietMode,5.010,1/1/6\n"
   "rx=SetDemandControl,5.001,1/1/7\n"
   "rx=SetPoolTemp,14.068,1/1/8\n"
-  "rx=DHWOneShot,1.001,1/1/9\n";
+  "rx=DHWOneShot,1.001,1/1/9\n"
+  "rx=Rule1,12.001,1/1/10\n";
 
 // The one telegram the device sent, or an invalid telegram.
 static KnxTelegram only(std::vector<KnxTelegram> telegrams) {
@@ -299,7 +308,7 @@ static void suiteDevice() {
   CHECK_EQ(std::string(dev.knx.lastError()), "");
   CHECK_EQ(dev.knx.individualAddress(), (uint16_t)0x1132);
   CHECK_EQ((int)dev.knx.txCount(), 12);
-  CHECK_EQ((int)dev.knx.rxCount(), 9);
+  CHECK_EQ((int)dev.knx.rxCount(), 10);
   CHECK(!dev.knx.begin(cfg)); // only once
 
   printf("no network: nothing is sent, values are kept\n");
@@ -447,6 +456,28 @@ static void suiteDevice() {
   CHECK_EQ(commands.back().second, "27.5");
   CHECK_EQ(commands.size(), (size_t)10);
   CHECK_EQ(dev.knx.telegramsReceived(), (uint32_t)10);
+
+  // a 4 byte float arrives with its own precision, not rounded to one decimal
+  dev.peerWrite(GA("1/1/8"), knxpeer::dpt14(21.25f));
+  dev.run(20);
+  CHECK_EQ(commands.back().second, "21.25");
+  dev.peerWrite(GA("1/1/8"), knxpeer::dpt14(0.04f));
+  dev.run(20);
+  CHECK_EQ(commands.back().second, "0.04");
+  dev.peerWrite(GA("1/1/8"), knxpeer::dpt14(0.96f));
+  dev.run(20);
+  CHECK_EQ(commands.back().second, "0.96");
+  dev.peerWrite(GA("1/1/8"), knxpeer::dpt14(-30.0f));
+  dev.run(20);
+  CHECK_EQ(commands.back().second, "-30");
+  // a 4 byte unsigned value above the range of a 32 bit long
+  dev.peerWrite(GA("1/1/10"), { 0xB2, 0xD0, 0x5E, 0x00 });
+  dev.run(20);
+  CHECK_EQ(commands.back().first, "Rule1");
+  CHECK_EQ(commands.back().second, "3000000000");
+  dev.peerWrite(GA("1/1/10"), { 0xFF, 0xFF, 0xFF, 0xFF });
+  dev.run(20);
+  CHECK_EQ(commands.back().second, "4294967295");
 
   printf("telegrams that must not trigger anything\n");
   commands.clear();

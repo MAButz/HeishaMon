@@ -56,7 +56,7 @@ Ein Telegramm auf die Gruppenadresse führt den Befehl mit dem empfangenen Wert 
 | `SetPowerfulMode` | 5.010 | 0 aus, 1 = 30 min, 2 = 60 min, 3 = 90 min |
 | `SetHolidayMode` | 1.001 | 1 = ein |
 
-Ganze Zahlen werden als ganze Zahlen weitergegeben (`48`), andere Werte mit einer Nachkommastelle (`48.5`). `SetCurves` steht nicht zur Verfügung, weil es ein JSON-Dokument braucht. Im Modus *Listen only* werden Befehle ignoriert, wie Befehle per MQTT. Befehle der Optional-PCB setzen voraus, dass die Optional-PCB-Emulation eingeschaltet ist.
+Ganze Zahlen werden als ganze Zahlen weitergegeben (`48`), andere Werte mit einer Nachkommastelle (`48.5`). Nur die 4-Byte-Gleitkommatypen (14.x) werden mit allen Stellen weitergegeben (`21.25`). `SetCurves` steht nicht zur Verfügung, weil es ein JSON-Dokument braucht. Im Modus *Listen only* werden Befehle ignoriert, wie Befehle per MQTT. Befehle der Optional-PCB setzen voraus, dass die Optional-PCB-Emulation eingeschaltet ist.
 
 Lege einen Befehl und den zugehörigen Statuswert nicht auf dieselbe Gruppenadresse; nimm eine Gruppenadresse für den Befehl und eine andere für den Status, wie in KNX üblich.
 
@@ -140,7 +140,7 @@ rx=SetDHWTemp,9.001,1/3/1
 rx=SetForceDHW,1.001,1/3/2
 ```
 
-`pa` ist die physikalische Adresse, `tx` ein Wert, der auf KNX gesendet wird, `rx` ein Befehl, der von KNX empfangen wird, jeweils als `Name,Datenpunkttyp,Gruppenadresse`. (Der Simulator liest zusätzlich eine Zeile `enabled=1`; auf dem Gerät sitzt der Schalter in den Einstellungen, und diese Zeile wird ignoriert.) Werte können auch als `TOP6`, `XTOP0` oder `OPT1` angegeben werden. Gruppenadressen werden dreistufig (`1/2/3`) oder zweistufig (`1/515`) geschrieben.
+`pa` ist die physikalische Adresse, `tx` ein Wert, der auf KNX gesendet wird, `rx` ein Befehl, der von KNX empfangen wird, jeweils als `Name,Datenpunkttyp,Gruppenadresse`. (Eine Zeile `enabled=...` wird akzeptiert und ignoriert: Der Schalter sitzt in den Einstellungen.) Werte können auch als `TOP6`, `XTOP0` oder `OPT1` angegeben werden. Gruppenadressen werden dreistufig (`1/2/3`) oder zweistufig (`1/515`) geschrieben.
 
 ## Wie es funktioniert
 

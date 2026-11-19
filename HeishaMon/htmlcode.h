@@ -3823,14 +3823,40 @@ function knxAddRules(){
   fetch('/knxaddrules', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'add=1'})
     .then(function(response){ return response.text(); })
     .then(function(text){
+      if (text.indexOf('OK: checking') === 0) {
+        // the device checks the new rules after answering; ask for the outcome
+        knxResult('knxRulesResult', null, 'Checking the rules...');
+        setTimeout(function(){ knxRulesOutcome(button, 3); }, 2500);
+        return;
+      }
       var ok = text.indexOf('OK') === 0;
-      knxResult('knxRulesResult', ok, ok ? text.replace(/^OK: /, '') + '. Check them on the Rules page.' : text.replace(/^ERROR: /, ''));
+      knxResult('knxRulesResult', ok, ok ? text.replace(/^OK: /, '') + '.' : text.replace(/^ERROR: /, ''));
       button.disabled = false;
     })
     .catch(function(){
       knxResult('knxRulesResult', false, 'No answer from HeishaMon.');
       button.disabled = false;
     });
+}
+function knxRulesOutcome(button, tries){
+  fetch('/knxdata').then(function(r){ return r.json(); }).then(function(data){
+    var state = data.status.rulesadd;
+    if (state === 'pending' && tries > 1) {
+      setTimeout(function(){ knxRulesOutcome(button, tries - 1); }, 1500);
+      return;
+    }
+    if (state === 'ok') {
+      knxResult('knxRulesResult', true, 'Rules added. Check them on the Rules page.');
+    } else if (state === 'refused') {
+      knxResult('knxRulesResult', false, 'Not added: the device refused the rules together with your existing ones (too large, or not valid together). Your old rules are kept; the log shows the reason.');
+    } else {
+      knxResult('knxRulesResult', false, 'No result from HeishaMon. Check on the Rules page whether the rules are there.');
+    }
+    button.disabled = false;
+  }).catch(function(){
+    knxResult('knxRulesResult', false, 'No answer from HeishaMon. Check on the Rules page whether the rules are there.');
+    button.disabled = false;
+  });
 }
 document.addEventListener('DOMContentLoaded', function(){
   Promise.all([

@@ -28,9 +28,16 @@ bool send_command(byte *command, int length);
 
 // ---- platform: the stack's view of the ESP ---------------------------------------
 
+#ifdef ESP32
+// Ethernet is preferred over WiFi when it has a link and an address.
+static bool knxOnEthernet() {
+  return ETH.connected() && ETH.hasIP();
+}
+#endif
+
 static IPAddress knxLocalIP() {
 #ifdef ESP32
-  if (ETH.connected() && ETH.hasIP()) {
+  if (knxOnEthernet()) {
     return ETH.localIP();
   }
 #endif
@@ -39,7 +46,7 @@ static IPAddress knxLocalIP() {
 
 static bool knxNetworkUp() {
 #ifdef ESP32
-  if (ETH.connected() && ETH.hasIP()) {
+  if (knxOnEthernet()) {
     return true;
   }
 #endif
@@ -58,10 +65,33 @@ class HeishaKnxPlatform : public Platform {
     }
     bool ready() const { return _memory != nullptr; }
 
+    // address, mask, gateway and MAC all come from the interface KNX uses
     uint32_t currentIpAddress() override { return (uint32_t)knxLocalIP(); }
-    uint32_t currentSubnetMask() override { return (uint32_t)WiFi.subnetMask(); }
-    uint32_t currentDefaultGateway() override { return (uint32_t)WiFi.gatewayIP(); }
-    void macAddress(uint8_t *data) override { WiFi.macAddress(data); }
+    uint32_t currentSubnetMask() override {
+#ifdef ESP32
+      if (knxOnEthernet()) {
+        return (uint32_t)ETH.subnetMask();
+      }
+#endif
+      return (uint32_t)WiFi.subnetMask();
+    }
+    uint32_t currentDefaultGateway() override {
+#ifdef ESP32
+      if (knxOnEthernet()) {
+        return (uint32_t)ETH.gatewayIP();
+      }
+#endif
+      return (uint32_t)WiFi.gatewayIP();
+    }
+    void macAddress(uint8_t *data) override {
+#ifdef ESP32
+      if (knxOnEthernet()) {
+        ETH.macAddress(data);
+        return;
+      }
+#endif
+      WiFi.macAddress(data);
+    }
 
     uint32_t uniqueSerialNumber() override {
 #ifdef ESP8266
@@ -198,6 +228,29 @@ static void knxCommand(uint16_t id, const char *value) {
   send_heatpump_command(name, msg, send_command, log_message, heishamonSettings.optionalPCB);
 }
 
+// Reads the next line of a file into line (at most len - 1 characters, terminated) and
+// returns its length. *complete is false when the buffer was too small and the rest of
+// the line follows with the next call.
+// (Not Stream::readBytesUntil(): at the end of a file without a final line break it
+// waits for its timeout and yields, which is not allowed in a web server callback.)
+static size_t knxReadLine(File &file, char *line, size_t len, bool *complete) {
+  size_t used = 0;
+  *complete = true;
+  while (file.available()) {
+    if (used == len - 1) {
+      *complete = false;
+      break;
+    }
+    int c = file.read();
+    if (c < 0 || c == '\n') {
+      break;
+    }
+    line[used++] = (char)c;
+  }
+  line[used] = '\0';
+  return used;
+}
+
 // Reads a configuration file into cfg. With err == nullptr mistakes are skipped.
 static bool knxReadConfig(const char *filename, HeishaKnxConfig &cfg, char *err, size_t errLen) {
   File file = LittleFS.open(filename, "r");
@@ -212,10 +265,10 @@ static bool knxReadConfig(const char *filename, HeishaKnxConfig &cfg, char *err,
   unsigned int lineNumber = 0;
   bool ok = true;
   while (ok && file.available()) {
-    size_t len = file.readBytesUntil('\n', line, sizeof(line) - 1);
-    line[len] = '\0';
+    bool complete;
+    knxReadLine(file, line, sizeof(line), &complete);
     lineNumber++;
-    if (len == sizeof(line) - 1) {
+    if (!complete) {
       snprintf_P(message, sizeof(message), PSTR("line too long"));
       ok = false;
     } else {
@@ -229,21 +282,27 @@ static bool knxReadConfig(const char *filename, HeishaKnxConfig &cfg, char *err,
   return ok;
 }
 
-// True if the device restarted because of an exception or a watchdog
-// (the same reset reasons that keep the rules from loading, see setup()).
+// True if the device restarted because of an exception or a watchdog.
 static bool knxBootAfterCrash() {
 #if defined(ESP8266)
   rst_info *info = ESP.getResetInfoPtr();
-  return info->reason > 0 && info->reason < 4;
+  return info->reason > 0 && info->reason < 4; // hardware watchdog, exception, software watchdog
 #else
-  esp_reset_reason_t reason = esp_reset_reason();
-  return reason > 3 && reason < 12;
+  switch (esp_reset_reason()) {
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+      return true;
+    default:
+      return false; // power on, software restart, brownout, USB, ...
+  }
 #endif
 }
 
 // Starts KNX if it is enabled in the settings. Without /knx.txt the device starts with
 // the default individual address and no group addresses.
-void knxSetup() {
+static void knxStart(bool atBoot) {
   if (knx != nullptr || knxStartTried || !heishamonSettings.knx) {
     return;
   }
@@ -258,10 +317,11 @@ void knxSetup() {
     delete cfg;
     return;
   }
-  if (knxBootAfterCrash()) {
+  if (atBoot && knxBootAfterCrash()) {
     // Same protection as for the rules: after a crash KNX stays off for this boot,
     // so the web interface is reachable to change the configuration or the firmware.
-    // A normal restart starts KNX again.
+    // A normal restart starts KNX again, and so does switching KNX off and on in the
+    // settings (the reset reason says nothing about a KNX that was not running).
     snprintf_P(knxStartError, sizeof(knxStartError), PSTR("not started after a crash, restart to try again"));
     log_message((char *)"KNX: not started because the last reset was a crash");
   } else {
@@ -279,6 +339,10 @@ void knxSetup() {
   delete cfg;
 }
 
+void knxSetup() {
+  knxStart(true);
+}
+
 void knxLoop() {
   if (!heishamonSettings.knx) {
     // switched off in the settings: leave the bus; the KNX device itself stays until the next restart
@@ -289,7 +353,7 @@ void knxLoop() {
     return;
   }
   if (knx == nullptr) {
-    knxSetup(); // switched on in the settings after boot
+    knxStart(false); // switched on in the settings after boot
   }
   if (knx == nullptr || !knx->running()) {
     return;
@@ -314,13 +378,46 @@ void knxPublish(uint8_t table, unsigned int index, const char *value) {
 
 // ---- web -----------------------------------------------------------------------------
 
+// Result of the last "add the one-shot rules" request, for the KNX page.
+#define KNX_RULES_ADD_NONE    0
+#define KNX_RULES_ADD_PENDING 1
+#define KNX_RULES_ADD_OK      2
+#define KNX_RULES_ADD_REFUSED 3
+static uint8_t knxRulesAdd = KNX_RULES_ADD_NONE;
+static uint32_t knxRulesAddAt = 0;
+
+// The rules check runs from the timer queue after the request. It renames /rules.new to
+// /rules.txt when it accepts the new rules and leaves /rules.new behind when it does not.
+static const char *knxRulesAddState() {
+  if (knxRulesAdd == KNX_RULES_ADD_PENDING && (uint32_t)(millis() - knxRulesAddAt) > 1500) {
+    knxRulesAdd = LittleFS.exists("/rules.new") ? KNX_RULES_ADD_REFUSED : KNX_RULES_ADD_OK;
+  }
+  switch (knxRulesAdd) {
+    case KNX_RULES_ADD_PENDING:
+      return "pending";
+    case KNX_RULES_ADD_OK:
+      return "ok";
+    case KNX_RULES_ADD_REFUSED:
+      return "refused";
+  }
+  return "";
+}
+
 // GET /knxdata: {"status": {...}, "values": [[name, dpt], ...], "commands": [[name, dpt], ...]}
 int handleKnxData(struct webserver_t *client) {
   const unsigned int parts = heishaKnxNamesJsonParts();
 
   if (client->content == 0) {
     char pa[16];
-    char head[320];
+    char head[400];
+    char error[sizeof(knxStartError)];
+    // the message can quote text from /knx.txt: keep the JSON valid whatever it contains
+    size_t n = 0;
+    for (; knxStartError[n] != '\0'; n++) {
+      unsigned char c = (unsigned char)knxStartError[n];
+      error[n] = (c == '"') ? '\'' : (c == '\\') ? '/' : (c < 0x20) ? ' ' : (char)c;
+    }
+    error[n] = '\0';
     heishaKnxFormatPA(knx != nullptr ? knx->individualAddress() : HEISHA_KNX_DEFAULT_PA, pa, sizeof(pa));
     const char *state = "disabled";
     if (!heishamonSettings.knx) {
@@ -331,11 +428,14 @@ int handleKnxData(struct webserver_t *client) {
       state = "error";
     }
     int len = snprintf_P(head, sizeof(head),
-                         PSTR("{\"status\":{\"state\":\"%s\",\"error\":\"%s\",\"enabled\":%d,\"pa\":\"%s\",\"tx\":%u,\"rx\":%u,\"sent\":%lu,\"received\":%lu,\"errors\":%lu,\"maxtx\":%d,\"maxrx\":%d},"),
-                         state, knxStartError, heishamonSettings.knx ? 1 : 0, pa,
+                         PSTR("{\"status\":{\"state\":\"%s\",\"error\":\"%s\",\"enabled\":%d,\"pa\":\"%s\",\"tx\":%u,\"rx\":%u,\"sent\":%lu,\"received\":%lu,\"errors\":%lu,\"maxtx\":%d,\"maxrx\":%d,\"rulesadd\":\"%s\"},"),
+                         state, error, heishamonSettings.knx ? 1 : 0, pa,
                          knx != nullptr ? (unsigned)knx->txCount() : 0U, knx != nullptr ? (unsigned)knx->rxCount() : 0U,
                          knx != nullptr ? (unsigned long)knx->telegramsSent() : 0UL, knx != nullptr ? (unsigned long)knx->telegramsReceived() : 0UL,
-                         knx != nullptr ? (unsigned long)knx->conversionErrors() : 0UL, HEISHA_KNX_MAX_TX, HEISHA_KNX_MAX_RX);
+                         knx != nullptr ? (unsigned long)knx->conversionErrors() : 0UL, HEISHA_KNX_MAX_TX, HEISHA_KNX_MAX_RX, knxRulesAddState());
+    if (len >= (int)sizeof(head)) {
+      len = sizeof(head) - 1;
+    }
     webserver_send(client, 200, (char *)"application/json", 0);
     webserver_send_content(client, head, len);
   } else if (client->content <= parts) {
@@ -356,7 +456,7 @@ int handleKnxConfig(struct webserver_t *client) {
   File file = LittleFS.open(HEISHA_KNX_CONFIG_FILE, "r");
   if (!file) {
     if (client->content == 1) {
-      webserver_send_content_P(client, PSTR("enabled=0\n"), 10);
+      webserver_send_content_P(client, PSTR("pa=1.1.250\n"), 11); // HEISHA_KNX_DEFAULT_PA
     }
     return 0;
   }
@@ -436,13 +536,34 @@ int knxSaveEnd(struct webserver_t *client) {
   return 0;
 }
 
+// True if a line of rules starts with the marker. Indentation and the amount of white
+// space between the words do not matter.
+static bool knxLineIsMarker(const char *line, const char *marker) {
+  while (*line == ' ' || *line == '\t') {
+    line++;
+  }
+  for (; *marker != '\0'; marker++) {
+    if (*marker == ' ') {
+      if (*line != ' ' && *line != '\t') {
+        return false;
+      }
+      while (*line == ' ' || *line == '\t') {
+        line++;
+      }
+    } else if (*line++ != *marker) {
+      return false;
+    }
+  }
+  return *line == '\0' || *line == ' ' || *line == '\t' || *line == '\r';
+}
+
 // POST /knxaddrules: add the built-in hot water one-shot rules to the device's rules.
-// The new file goes through the normal rules check; if it is refused the old rules stay.
+// The new file goes through the normal rules check after this request; if it is refused
+// the old rules stay. The page reads the outcome from /knxdata ("rulesadd").
 int knxAddRules(struct webserver_t *client) {
   if (client->content != 0) {
     return 0;
   }
-  const size_t markerLen = strlen_P(knxDhwOneShotMarker);
   char marker[32];
   char line[160];
   strncpy_P(marker, knxDhwOneShotMarker, sizeof(marker) - 1);
@@ -457,16 +578,18 @@ int knxAddRules(struct webserver_t *client) {
     ok = false;
   }
   if (ok && in) { // copy the existing rules, looking for the one-shot rules on the way
-    while (in.available()) {
-      size_t len = in.readBytesUntil('\n', line, sizeof(line) - 1);
-      line[len] = '\0';
-      if (strncmp(line, marker, markerLen) == 0) {
+    bool lineStart = true;
+    while (ok && in.available()) {
+      bool complete; // false: the buffer holds the first part of a longer line
+      size_t len = knxReadLine(in, line, sizeof(line), &complete);
+      if (lineStart && knxLineIsMarker(line, marker)) {
         present = true;
       }
-      out.write((const uint8_t *)line, len);
-      if (len < sizeof(line) - 1) {
-        out.write((uint8_t)'\n'); // a full buffer is the first part of a longer line
+      ok = out.write((const uint8_t *)line, len) == len;
+      if (ok && complete) {
+        ok = out.write((uint8_t)'\n') == 1; // also ends a last line that had no line break
       }
+      lineStart = complete;
     }
   }
   if (in) {
@@ -494,8 +617,10 @@ int knxAddRules(struct webserver_t *client) {
     len = snprintf_P(body, sizeof(body), PSTR("OK: the rules are already installed"));
   } else {
     timerqueue_insert(0, 1, -4); // load /rules.new like a ruleset saved on the Rules page
-    len = snprintf_P(body, sizeof(body), PSTR("OK: rules added"));
-    log_message((char *)"KNX: hot water one-shot rules added");
+    knxRulesAdd = KNX_RULES_ADD_PENDING;
+    knxRulesAddAt = millis();
+    len = snprintf_P(body, sizeof(body), PSTR("OK: checking"));
+    log_message((char *)"KNX: hot water one-shot rules handed to the rules check");
   }
   webserver_send(client, 200, (char *)"text/plain", 0);
   webserver_send_content(client, body, len);

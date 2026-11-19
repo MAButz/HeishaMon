@@ -81,12 +81,32 @@ bool heishaKnxName(uint16_t id, char *buf, size_t len) {
   return false;
 }
 
+// Compares a name with entry `index` of a table, without copying it out of flash.
+static bool nameIs(uint8_t table, unsigned int index, const char *name) {
+  switch (table) {
+    case HEISHA_KNX_TABLE_TOP:
+      return strcmp_P(name, topics[index]) == 0;
+    case HEISHA_KNX_TABLE_XTOP:
+      return strcmp_P(name, xtopics[index]) == 0;
+    case HEISHA_KNX_TABLE_OPT:
+      return strcmp_P(name, optTopics[index]) == 0;
+    case HEISHA_KNX_TABLE_CMD:
+      return strcmp_P(name, commands[index].name) == 0;
+    case HEISHA_KNX_TABLE_OPTCMD:
+      return strcmp_P(name, optionalCommands[index].name) == 0;
+    case HEISHA_KNX_TABLE_RULE:
+      return strcmp(name, ruleNames[index]) == 0;
+  }
+  return false;
+}
+
 bool heishaKnxCommandUsable(uint16_t id) {
-  char name[32];
-  if (!heishaKnxName(id, name, sizeof(name))) {
+  uint8_t table = HEISHA_KNX_ID_TABLE(id);
+  uint8_t index = HEISHA_KNX_ID_INDEX(id);
+  if (index >= heishaKnxTableSize(table)) {
     return false;
   }
-  return strcmp(name, "SetCurves") != 0; // takes a JSON document
+  return !(table == HEISHA_KNX_TABLE_CMD && nameIs(table, index, "SetCurves")); // takes a JSON document
 }
 
 // "TOP5", "XTOP1" and "OPT2" are accepted next to the topic names.
@@ -109,13 +129,12 @@ bool heishaKnxResolve(bool rx, const char *name, uint16_t *id) {
   static const uint8_t commandTables[] = { HEISHA_KNX_TABLE_CMD, HEISHA_KNX_TABLE_OPTCMD, HEISHA_KNX_TABLE_RULE };
   const uint8_t *tables = rx ? commandTables : valueTables;
   const uint8_t tableCount = rx ? sizeof(commandTables) : sizeof(valueTables);
-  char candidate[MAX_TOPIC_LEN];
 
   for (uint8_t t = 0; t < tableCount; t++) {
     unsigned int size = heishaKnxTableSize(tables[t]);
     for (unsigned int i = 0; i < size; i++) {
       uint16_t candidateId = HEISHA_KNX_ID(tables[t], i);
-      if (heishaKnxName(candidateId, candidate, sizeof(candidate)) && strcmp(candidate, name) == 0) {
+      if (nameIs(tables[t], i, name)) {
         if (rx && !heishaKnxCommandUsable(candidateId)) {
           return false;
         }
@@ -147,42 +166,60 @@ unsigned int heishaKnxNamesJsonParts() {
   return (total + NAMES_PER_PART - 1) / NAMES_PER_PART;
 }
 
+static bool jsonUsable(uint8_t table, unsigned int index) {
+  return table < HEISHA_KNX_TABLE_CMD || heishaKnxCommandUsable(HEISHA_KNX_ID(table, index));
+}
+
 size_t heishaKnxNamesJson(unsigned int part, char *buf, size_t len) {
   const unsigned int parts = heishaKnxNamesJsonParts();
   const unsigned int first = part * NAMES_PER_PART;
-  unsigned int position = 0;
   size_t used = 0;
-  bool firstOfList = true;
   buf[0] = '\0';
   if (part >= parts) {
     return 0;
   }
-  for (uint8_t t = 0; t < sizeof(jsonTables); t++) {
+  // the table and index this part starts with
+  uint8_t t = 0;
+  unsigned int i = first;
+  while (t < sizeof(jsonTables) && i >= heishaKnxTableSize(jsonTables[t])) {
+    i -= heishaKnxTableSize(jsonTables[t]);
+    t++;
+  }
+  // A comma goes in front of every name but the first of its list ("values" or "commands"):
+  // is there a name of the same list before this part? (Nearly always the very first one.)
+  bool firstOfList = true;
+  for (uint8_t tt = 0; tt <= t && tt < sizeof(jsonTables) && firstOfList; tt++) {
+    if ((jsonTables[tt] < HEISHA_KNX_TABLE_CMD) != (jsonTables[t] < HEISHA_KNX_TABLE_CMD)) {
+      continue; // the other list
+    }
+    const unsigned int end = (tt == t) ? i : heishaKnxTableSize(jsonTables[tt]);
+    for (unsigned int ii = 0; ii < end && firstOfList; ii++) {
+      firstOfList = !jsonUsable(jsonTables[tt], ii);
+    }
+  }
+  for (unsigned int n = 0; n < NAMES_PER_PART && used < len; n++, i++) {
+    while (t < sizeof(jsonTables) && i >= heishaKnxTableSize(jsonTables[t])) {
+      i = 0;
+      t++;
+    }
+    if (t >= sizeof(jsonTables)) {
+      break;
+    }
     const uint8_t table = jsonTables[t];
-    const unsigned int size = heishaKnxTableSize(table);
-    if (table == HEISHA_KNX_TABLE_CMD) {
+    if (first + n == 0) {
+      used += snprintf_P(buf + used, len - used, PSTR("\"values\":["));
+    } else if (table == HEISHA_KNX_TABLE_CMD && i == 0) {
+      used += snprintf_P(buf + used, len - used, PSTR("],\"commands\":["));
       firstOfList = true;
     }
-    for (unsigned int i = 0; i < size; i++, position++) {
+    if (jsonUsable(table, i) && used < len) {
       const uint16_t id = HEISHA_KNX_ID(table, i);
-      const bool usable = (table < HEISHA_KNX_TABLE_CMD) || heishaKnxCommandUsable(id);
-      if (position >= first && position < first + NAMES_PER_PART && used < len) {
-        if (position == 0) {
-          used += snprintf_P(buf + used, len - used, PSTR("\"values\":["));
-        } else if (table == HEISHA_KNX_TABLE_CMD && i == 0) {
-          used += snprintf_P(buf + used, len - used, PSTR("],\"commands\":["));
-        }
-        if (usable && used < len) {
-          char name[MAX_TOPIC_LEN];
-          char dpt[12];
-          heishaKnxName(id, name, sizeof(name));
-          heishaKnxDptHint(id, dpt, sizeof(dpt));
-          used += snprintf_P(buf + used, len - used, PSTR("%s[\"%s\",\"%s\"]"), firstOfList ? "" : ",", name, dpt);
-        }
-      }
-      if (usable) {
-        firstOfList = false;
-      }
+      char name[MAX_TOPIC_LEN];
+      char dpt[12];
+      heishaKnxName(id, name, sizeof(name));
+      heishaKnxDptHint(id, dpt, sizeof(dpt));
+      used += snprintf_P(buf + used, len - used, PSTR("%s[\"%s\",\"%s\"]"), firstOfList ? "" : ",", name, dpt);
+      firstOfList = false;
     }
   }
   if (part == parts - 1 && used < len) {

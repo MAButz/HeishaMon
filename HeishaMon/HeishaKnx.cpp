@@ -204,7 +204,8 @@ static void setError(char *err, size_t errLen, const char *message, const char *
   }
 }
 
-// Copies the next comma separated field of *text into field, trimmed.
+// Copies the next comma separated field of *text into field, trimmed. Returns false for
+// an empty field and for one that does not fit; field then holds "" or the part that fits.
 static bool nextField(const char **text, char *field, size_t fieldLen) {
   const char *p = *text;
   while (*p == ' ' || *p == '\t') {
@@ -216,12 +217,22 @@ static bool nextField(const char **text, char *field, size_t fieldLen) {
   while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t' || p[len - 1] == '\r')) {
     len--;
   }
-  if (len == 0 || len >= fieldLen) {
-    return false;
+  const bool ok = (len > 0 && len < fieldLen);
+  if (len >= fieldLen) {
+    len = fieldLen - 1;
   }
   memcpy(field, p, len);
   field[len] = '\0';
-  return true;
+  return ok;
+}
+
+// Error for a field of a tx/rx line: `missing` if it is empty, else `invalid` with its text.
+static void setFieldError(char *err, size_t errLen, const char *field, const char *missing, const char *invalid) {
+  if (field[0] == '\0') {
+    setError(err, errLen, missing, nullptr);
+  } else {
+    setError(err, errLen, invalid, field);
+  }
 }
 
 static bool groupAddressUsed(const HeishaKnxConfig &cfg, uint16_t ga) {
@@ -258,12 +269,7 @@ bool heishaKnxParseLine(HeishaKnxConfig &cfg, const char *line, HeishaKnxResolve
   char field[48];
 
   if (keyLen == 7 && strncmp(line, "enabled", 7) == 0) {
-    if (!nextField(&value, field, sizeof(field)) || (strcmp(field, "0") != 0 && strcmp(field, "1") != 0)) {
-      setError(err, errLen, "enabled must be 0 or 1", nullptr);
-      return false;
-    }
-    cfg.enabled = (field[0] == '1');
-    return true;
+    return true; // from the first version of the file; KNX is switched on in the settings
   }
 
   if (keyLen == 2 && strncmp(line, "pa", 2) == 0) {
@@ -283,15 +289,15 @@ bool heishaKnxParseLine(HeishaKnxConfig &cfg, const char *line, HeishaKnxResolve
 
   HeishaKnxEntry entry;
   if (!nextField(&value, field, sizeof(field)) || resolve == nullptr || !resolve(rx, field, &entry.id)) {
-    setError(err, errLen, rx ? "unknown command" : "unknown value", field);
+    setFieldError(err, errLen, field, rx ? "no command selected" : "no value selected", rx ? "unknown command" : "unknown value");
     return false;
   }
   if (!nextField(&value, field, sizeof(field)) || !heishaKnxParseDpt(field, &entry.dptMain, &entry.dptSub) || !heishaKnxDptSupported(entry.dptMain, entry.dptSub)) {
-    setError(err, errLen, "unsupported datapoint type", field);
+    setFieldError(err, errLen, field, "no datapoint type", "unsupported datapoint type");
     return false;
   }
   if (!nextField(&value, field, sizeof(field)) || !heishaKnxParseGA(field, &entry.ga) || *value != '\0') {
-    setError(err, errLen, "invalid group address", field);
+    setFieldError(err, errLen, field, "no group address", "invalid group address");
     return false;
   }
   if (groupAddressUsed(cfg, entry.ga)) {
@@ -612,11 +618,20 @@ bool HeishaKnx::decode(const HeishaKnxEntry &entry, GroupObject &go, char *value
   if (entry.dptMain == 6 && entry.dptSub != 20 && number > 127) {
     number -= 256; // the stack (1.5.0) hands out signed 8 bit values as unsigned
   }
+  if (entry.dptMain == 14) {
+    // 4 byte float: as received, with the digits a float carries ("21.25", "0.04", "21")
+    snprintf(value, length, "%.6g", number);
+    return true;
+  }
+  // HeishaMon commands take whole numbers as "21", not "21.0". The other types carry whole
+  // numbers or coarse steps (DPT 9 has steps of up to 0.04 around 48.5, which arrives as
+  // 48.52; DPT 5.001 has steps of 0.4 %), so one decimal is all that is meaningful.
+  // ("%.0f" and not a conversion to long: DPT 12 goes up to 4294967295.)
   double rounded = floor(number + 0.5);
   if (fabs(number - rounded) < 0.05) {
-    snprintf(value, length, "%ld", (long)rounded); // HeishaMon commands take whole numbers as "21", not "21.0"
+    snprintf(value, length, "%.0f", rounded);
   } else {
-    snprintf(value, length, "%.1f", number); // DPT 9 can not carry more precision anyway (48.5 arrives as 48.52)
+    snprintf(value, length, "%.1f", number);
   }
   return true;
 }

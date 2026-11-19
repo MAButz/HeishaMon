@@ -80,7 +80,6 @@ struct HeishaKnxEntry {
 };
 
 struct HeishaKnxConfig {
-  bool enabled = false;
   uint16_t pa = HEISHA_KNX_DEFAULT_PA; // individual (physical) address
   uint8_t txCount = 0;
   uint8_t rxCount = 0;
@@ -99,11 +98,11 @@ bool heishaKnxDptSupported(uint8_t main, uint16_t sub);
 
 // ---- configuration file (/knx.txt) ------------------------------------------
 // One setting per line:
-//   enabled=1
 //   pa=1.1.250
 //   tx=<value name>,<dpt>,<group address>      e.g. tx=Main_Outlet_Temp,9.001,1/2/3
 //   rx=<command name>,<dpt>,<group address>    e.g. rx=SetDHWTemp,9.001,1/3/1
-// Empty lines and lines starting with '#' are ignored.
+// Empty lines and lines starting with '#' are ignored, and so is a line "enabled=...":
+// whether KNX runs is a setting of the firmware (settingsStruct.knx), not of this file.
 
 // Translates a value name (rx == false) or command name (rx == true) to its id.
 typedef bool (*HeishaKnxResolveFn)(bool rx, const char *name, uint16_t *id);
@@ -200,8 +199,11 @@ size_t heishaKnxNamesJson(unsigned int part, char *buf, size_t len);
 // ---- firmware glue (HeishaKnxBridge.cpp, ESP8266/ESP32 only) -------------------
 #define HEISHA_KNX_CONFIG_FILE "/knx.txt"
 
-// Loads /knx.txt and starts KNX when it is enabled there. Costs no RAM otherwise.
+// Call once at boot: starts KNX with /knx.txt when it is switched on in the settings
+// (and the last reset was not a crash). Costs no RAM otherwise.
 void knxSetup();
+// Call from loop(). Also starts KNX when it is switched on later and leaves the bus when
+// it is switched off.
 void knxLoop();
 // Called by the decoders for every value they publish to MQTT.
 void knxPublish(uint8_t table, unsigned int index, const char *value);

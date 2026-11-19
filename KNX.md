@@ -56,7 +56,7 @@ A telegram written to the group address runs the command with the received value
 | `SetPowerfulMode` | 5.010 | 0 off, 1 = 30 min, 2 = 60 min, 3 = 90 min |
 | `SetHolidayMode` | 1.001 | 1 = on |
 
-Whole numbers are passed on as whole numbers (`48`), other values with one decimal (`48.5`). `SetCurves` is not available because it needs a JSON document. Commands are ignored in *listen only* mode, like commands from MQTT. Optional PCB commands need the optional PCB emulation to be enabled.
+Whole numbers are passed on as whole numbers (`48`), other values with one decimal (`48.5`). Only the 4 byte float types (14.x) are passed on with all their digits (`21.25`). `SetCurves` is not available because it needs a JSON document. Commands are ignored in *listen only* mode, like commands from MQTT. Optional PCB commands need the optional PCB emulation to be enabled.
 
 Do not link a command and the matching status value to the same group address; use one group address for the command and another one for the status, as usual in KNX.
 
@@ -140,7 +140,7 @@ rx=SetDHWTemp,9.001,1/3/1
 rx=SetForceDHW,1.001,1/3/2
 ```
 
-`pa` is the individual address, `tx` is a value sent to KNX, `rx` a command received from KNX, each as `name,datapoint type,group address`. (The simulator also reads a line `enabled=1`; on the device the switch is in the settings and that line is ignored.) Values can also be given as `TOP6`, `XTOP0` or `OPT1`. Group addresses are written in three levels (`1/2/3`) or two levels (`1/515`).
+`pa` is the individual address, `tx` is a value sent to KNX, `rx` a command received from KNX, each as `name,datapoint type,group address`. (A line `enabled=...` is accepted and ignored: the switch is in the settings.) Values can also be given as `TOP6`, `XTOP0` or `OPT1`. Group addresses are written in three levels (`1/2/3`) or two levels (`1/515`).
 
 ## How it works
 

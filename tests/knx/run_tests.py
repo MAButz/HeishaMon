@@ -63,6 +63,18 @@ def find_knx_library():
     return target
 
 
+def up_to_date(obj, source):
+    """True if the object file is newer than its source and every header it was built from
+    (the compiler lists them in the .d file next to the object)."""
+    dependencies = obj.with_suffix(".d")
+    if not obj.is_file() or not dependencies.is_file():
+        return False
+    text = dependencies.read_text(encoding="utf-8", errors="replace").replace("\\\n", " ")
+    files = [f.replace("\\ ", " ") for f in re.split(r"(?<!\\)\s+", text.partition(": ")[2]) if f]
+    built = obj.stat().st_mtime
+    return all(os.path.isfile(f) and os.path.getmtime(f) < built for f in files + [str(source)])
+
+
 def compile_objects(compiler, sources, flags, directory):
     """Compile every source to an object file, skipping the ones that are up to date."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -74,8 +86,8 @@ def compile_objects(compiler, sources, flags, directory):
     for source in sources:
         obj = directory / (source.stem + ".o")
         objects.append(obj)
-        if not (fresh and obj.is_file() and obj.stat().st_mtime > source.stat().st_mtime):
-            jobs.append([compiler, "-std=c++17", "-c", str(source), "-o", str(obj)] + flags)
+        if not (fresh and up_to_date(obj, source)):
+            jobs.append([compiler, "-std=c++17", "-MMD", "-c", str(source), "-o", str(obj)] + flags)
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         for result in pool.map(lambda job: subprocess.run(job, capture_output=True, text=True), jobs):
             if result.returncode != 0:

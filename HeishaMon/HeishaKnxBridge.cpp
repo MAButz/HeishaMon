@@ -346,6 +346,8 @@ void knxSetup() {
   knxStart(true);
 }
 
+static void knxPushStatus();
+
 void knxLoop() {
   if (!heishamonSettings.knx) {
     // switched off in the settings: leave the bus; the KNX device itself stays until the next restart
@@ -355,6 +357,7 @@ void knxLoop() {
     knxStartTried = false;
     return;
   }
+  knxPushStatus();
   if (knx == nullptr) {
     knxStart(false); // switched on in the settings after boot
   }
@@ -407,6 +410,32 @@ static const char *knxRulesAddState() {
 }
 
 // GET /knxdata: {"status": {...}, "values": [[name, dpt], ...], "commands": [[name, dpt], ...]}
+static const char *knxStateText() {
+  if (!heishamonSettings.knx) {
+    return "disabled";
+  }
+  if (knx != nullptr && knx->running()) {
+    return knx->networkUp() ? "running" : "waiting for network";
+  }
+  return knxStartError[0] != '\0' ? "error" : "disabled";
+}
+
+// The KNX chip and tab of the start page: state and counters, every five seconds, to the open web pages.
+static void knxPushStatus() {
+  static unsigned long last = 0;
+  if ((unsigned long)(millis() - last) < 5000) {
+    return;
+  }
+  last = millis();
+  char pa[16];
+  char text[160];
+  heishaKnxFormatPA(knx != nullptr ? knx->individualAddress() : HEISHA_KNX_DEFAULT_PA, pa, sizeof(pa));
+  int len = snprintf_P(text, sizeof(text), PSTR("{\"data\":{\"knx\":{\"state\":\"%s\",\"pa\":\"%s\",\"sent\":%lu,\"received\":%lu,\"errors\":%lu}}}"),
+                       knxStateText(), pa, knx != nullptr ? (unsigned long)knx->telegramsSent() : 0UL,
+                       knx != nullptr ? (unsigned long)knx->telegramsReceived() : 0UL, knx != nullptr ? (unsigned long)knx->conversionErrors() : 0UL);
+  websocket_write_all(text, len);
+}
+
 // The web server calls this from deep inside its send routine, which already holds a 1.4 kB buffer
 // on the 4 kB stack of the ESP8266: the text is built on the heap, a larger stack buffer here
 // overflows the stack and restarts the device.
@@ -435,14 +464,7 @@ int handleKnxData(struct webserver_t *client) {
     }
     error[n] = '\0';
     heishaKnxFormatPA(knx != nullptr ? knx->individualAddress() : HEISHA_KNX_DEFAULT_PA, pa, sizeof(pa));
-    const char *state = "disabled";
-    if (!heishamonSettings.knx) {
-      state = "disabled";
-    } else if (knx != nullptr && knx->running()) {
-      state = knx->networkUp() ? "running" : "waiting for network";
-    } else if (knxStartError[0] != '\0') {
-      state = "error";
-    }
+    const char *state = knxStateText();
     int len = snprintf_P(text, HEISHA_KNX_JSON_PART_SIZE,
                          PSTR("{\"status\":{\"state\":\"%s\",\"error\":\"%s\",\"enabled\":%d,\"pa\":\"%s\",\"tx\":%u,\"rx\":%u,\"sent\":%lu,\"received\":%lu,\"errors\":%lu,\"maxtx\":%d,\"maxrx\":%d,\"rulesadd\":\"%s\"},"),
                          state, error, heishamonSettings.knx ? 1 : 0, pa,

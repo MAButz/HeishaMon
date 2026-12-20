@@ -7,9 +7,7 @@
 #endif
 #include "knx/bau57B0.h"
 #include "knx/bits.h"
-#include "knx/dptconvert.h"
 #include "knx/group_object.h"
-#include "knx/knx_value.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -71,33 +69,84 @@ static int dptSizeCode(uint8_t main) {
   return -1;
 }
 
-static size_t dptPayloadSize(uint8_t main) {
-  switch (dptSizeCode(main)) {
-    case 0:
-    case 7:
-      return 1;
+// The sub numbers the stack's converters (thelsing/knx 1.5.0, dptconvert.cpp) knew. HeishaKnx
+// converts by itself (encode/decode below), with the stack's results, to keep those converters
+// for every datapoint type out of the firmware.
+bool heishaKnxDptSupported(uint8_t main, uint16_t sub) {
+  switch (main) {
+    case 1:
+      return sub >= 1 && sub <= 23 && sub != 20;
+    case 5:
+      return sub == 1 || (sub >= 3 && sub <= 6) || sub == 10;
+    case 6:
+      return sub == 1 || sub == 10 || sub == 20;
+    case 7: // (not 7.002-7.007: time periods, which the stack shifted by the time zone)
+      return sub == 1 || (sub >= 10 && sub <= 13) || sub == 600;
     case 8:
-      return 2;
-    case 10:
-      return 4;
+      return (sub >= 1 && sub <= 7) || sub == 10 || sub == 11;
+    case 9:
+      return (sub >= 1 && sub <= 11) || (sub >= 20 && sub <= 29);
+    case 12:
+    case 17:
+    case 18:
+      return sub == 1;
+    case 13:
+      return sub == 1 || sub == 2 || (sub >= 10 && sub <= 15) || sub == 100;
     case 14:
-      return 14;
+      return sub <= 79;
+    case 16:
+      return sub <= 1;
+    case 20:
+      return true;
   }
-  return 0;
+  return false;
 }
 
-bool heishaKnxDptSupported(uint8_t main, uint16_t sub) {
-  size_t size = dptPayloadSize(main);
-  if (size == 0) {
-    return false;
+// The whole number a value stands for (the fraction cut off) if it lies in [lo, hi], as 32 bits.
+static bool wholeNumber(double number, double lo, double hi, uint32_t *raw) {
+  if (!(number > lo - 1 && number < hi + 1)) {
+    return false; // also "nan"
   }
-  // let the stack decide whether it knows this main/sub combination
-  uint8_t payload[15] = { 0 };
-  Dpt dpt(main, sub);
-  if (main == 16) {
-    return KNX_Encode_Value(KNXValue("a"), payload, size, dpt);
+  *raw = (number < 0) ? (uint32_t)(int32_t)number : (uint32_t)number;
+  return true;
+}
+
+// DPT 9, 2 byte float: 0.01 * mantissa * 2^exponent with a 12 bit signed mantissa. Like the
+// stack: the smallest exponent for which the mantissa, rounded half away from zero in single
+// precision, stays below 2048, and the stack's limits. (Except at the very bottom: the stack
+// allows down to -671088.64, which needs an exponent that does not fit and went out as -10.24.
+// Here the range ends at -670760, the lowest value of the other subtypes.)
+static bool encodeFloat16(double number, uint16_t sub, uint32_t *raw) {
+  double lowest = -670760.0;
+  switch (sub) {
+    case 1:
+      lowest = -273.0;
+      break;
+    case 2: case 3: case 10: case 11: case 20: case 21: case 22: case 23: case 24: case 25:
+      lowest = -670760.0;
+      break;
+    case 4: case 5: case 6: case 7: case 8: case 28:
+      lowest = 0.0;
+      break;
+    case 27:
+      lowest = -459.6;
+      break;
   }
-  return KNX_Encode_Value(KNXValue((double)1), payload, size, dpt);
+  if (!(number >= lowest && number <= 670433.28)) {
+    return false; // also "nan"
+  }
+  float scaled = (float)(fabs(number) * 100.0);
+  int exponent = 0;
+  int mantissa;
+  while ((mantissa = (int)roundf(scaled)) >= 2048) {
+    scaled /= 2;
+    exponent++;
+  }
+  if (number < 0) {
+    mantissa = -mantissa;
+  }
+  *raw = ((uint32_t)mantissa & 0x87FF) | ((uint32_t)(exponent << 11) & 0x7800);
+  return true;
 }
 
 // ---- text helpers -------------------------------------------------------------
@@ -586,27 +635,96 @@ void HeishaKnx::loop() {
   }
 }
 
+// A value as the bytes of its datapoint type (length: 1, 2, 4 or 14), with the results of the
+// stack's converters (tests/knx checks them): whole number types cut the fraction off and
+// refuse values beyond their range, x.001 and x.003 of the 1 byte types scale to 255.
 bool HeishaKnx::encode(const HeishaKnxEntry &entry, const char *value, uint8_t *payload, size_t length) {
-  Dpt dpt(entry.dptMain, entry.dptSub);
+  const uint16_t sub = entry.dptSub;
   if (entry.dptMain == 16) {
-    char text[15];
-    snprintf(text, sizeof(text), "%s", value);
-    for (char *c = text; *c != '\0'; c++) {
-      if ((unsigned char)*c > 127) {
-        *c = '?'; // DPT 16.000 is 7 bit ASCII
+    // 14 characters, 7 bit ASCII, filled up with 0
+    char c = 1;
+    for (size_t i = 0; i < length; i++) {
+      if (c != '\0') {
+        c = value[i];
       }
+      payload[i] = ((unsigned char)c > 127) ? '?' : (uint8_t)c;
     }
-    return KNX_Encode_Value(KNXValue((const char *)text), payload, length, dpt);
+    return true;
   }
   char *end = nullptr;
   double number = strtod(value, &end);
   if (end == value) {
     return false; // not a number, e.g. "unknown"
   }
-  if (entry.dptMain == 1) {
-    return KNX_Encode_Value(KNXValue(number != 0), payload, length, dpt);
+  uint32_t raw = 0; // the payload, big endian
+  bool ok = true;
+  switch (entry.dptMain) {
+    case 1:
+      raw = (number != 0);
+      break;
+    case 18:  // 18.001 scene control: the "learn" bit
+      raw = (number != 0) ? 0x80 : 0;
+      break;
+    case 5:
+    case 20:  // the stack treated 20.xxx like 5.xxx, scaling included
+      if (sub == 1 || sub == 3) {
+        const double full = (sub == 1) ? 100.0 : 360.0;
+        // (not like the stack here: it sent a value just below zero as 0xFF, the full scale)
+        if (!(number > -1 && number <= full)) {
+          return false;
+        }
+        raw = (number > 0) ? (uint32_t)round(number * 255.0 / full) : 0;
+      } else {
+        ok = wholeNumber(number, 0, (sub == 6) ? 254 : 255, &raw);
+      }
+      break;
+    case 6:
+      if (sub == 20) {
+        raw = (number != 0) ? 0x80 : 0; // 6.020 status: the stack sets the first status bit
+      } else {
+        ok = wholeNumber(number, -128, 127, &raw);
+      }
+      break;
+    case 7:
+      ok = wholeNumber(number, 0, 65535, &raw);
+      break;
+    case 8:
+      if (sub == 10) { // 0.01 %, cut off like the stack: 1.15 becomes 114
+        if (!(number >= -327.68 && number <= 327.67)) {
+          return false;
+        }
+        raw = (uint32_t)(int32_t)(number * 100.0);
+      } else {
+        ok = wholeNumber(number, -32768, 32767, &raw);
+      }
+      break;
+    case 9:
+      ok = encodeFloat16(number, sub, &raw);
+      break;
+    case 12:
+      ok = wholeNumber(number, 0, 4294967295.0, &raw);
+      break;
+    case 13:
+      ok = wholeNumber(number, -2147483648.0, 2147483647.0, &raw);
+      break;
+    case 14: { // IEEE 754 single; the stack's limits let "nan" and values beyond a float pass
+      if (number < -0x1p278 || number > 0x1.fffffcp277) {
+        return false;
+      }
+      float f = (float)number;
+      memcpy(&raw, &f, sizeof(raw));
+      break;
+    }
+    case 17:
+      ok = wholeNumber(number, 0, 63, &raw);
+      break;
+    default:
+      return false;
   }
-  return KNX_Encode_Value(KNXValue(number), payload, length, dpt);
+  for (size_t i = length; ok && i-- > 0; raw >>= 8) {
+    payload[i] = (uint8_t)raw;
+  }
+  return ok;
 }
 
 void HeishaKnx::publish(uint16_t id, const char *value) {
@@ -635,28 +753,78 @@ void HeishaKnx::publish(uint16_t id, const char *value) {
   }
 }
 
+// The value of a received telegram as text, read the way the stack's converters read it.
 bool HeishaKnx::decode(const HeishaKnxEntry &entry, GroupObject &go, char *value, size_t length) {
-  Dpt dpt(entry.dptMain, entry.dptSub);
+  const uint8_t *data = go.valueRef();
+  size_t n = go.valueSize();
   if (entry.dptMain == 16) {
     // 14 characters, not necessarily terminated on the bus
-    size_t n = go.valueSize();
     if (n >= length) {
       n = length - 1;
     }
-    memcpy(value, go.valueRef(), n);
+    memcpy(value, data, n);
     value[n] = '\0';
     return true;
   }
-  KNXValue decoded((double)0);
-  if (!KNX_Decode_Value(go.valueRef(), go.valueSize(), dpt, decoded)) {
-    return false;
+  uint32_t raw = 0; // the payload, big endian
+  for (size_t i = 0; i < n && i < 4; i++) {
+    raw = (raw << 8) | data[i];
   }
-  double number = (double)decoded;
+  const uint16_t sub = entry.dptSub;
+  double number;
+  switch (entry.dptMain) {
+    case 1:
+      number = raw & 1;
+      break;
+    case 5:
+    case 20:
+      if (sub == 1 || sub == 3) {
+        // rounded to whole percent or degrees (no ties: 255 is odd). (Not like the stack
+        // here: it handed out angles above 255 degrees modulo 256.)
+        number = (raw * (sub == 1 ? 200 : 720) + 255) / 510;
+      } else if (sub == 6 && raw == 0xFF) {
+        return false;
+      } else {
+        number = raw;
+      }
+      break;
+    case 6:
+      number = (int8_t)raw;
+      if (sub == 20) {
+        number = raw >> 7;
+      }
+      break;
+    case 8:
+      number = (int16_t)raw;
+      if (sub == 10) {
+        number /= 100.0;
+      }
+      break;
+    case 9: { // 0.01 * mantissa * 2^exponent, 12 bit signed mantissa
+      int mantissa = (int)(raw & 0x7FF) - ((raw & 0x8000) ? 2048 : 0);
+      number = mantissa * 0.01 * (1 << ((raw >> 11) & 0x0F));
+      break;
+    }
+    case 13:
+      number = (int32_t)raw;
+      break;
+    case 14: {
+      float f;
+      memcpy(&f, &raw, sizeof(f));
+      number = f;
+      break;
+    }
+    case 17:
+      number = raw & 0x3F;
+      break;
+    case 18:
+      number = raw >> 7;
+      break;
+    default: // 7, 12
+      number = raw;
+  }
   if (!isfinite(number) || (entry.dptMain == 9 && number > 670000)) {
     return false; // not a number, or the "invalid" value of DPT 9 (0x7FFF)
-  }
-  if (entry.dptMain == 6 && entry.dptSub != 20 && number > 127) {
-    number -= 256; // the stack (1.5.0) hands out signed 8 bit values as unsigned
   }
   if (entry.dptMain == 14) {
     // 4 byte float: as received, with the digits a float carries ("21.25", "0.04", "21")

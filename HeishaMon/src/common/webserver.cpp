@@ -2316,10 +2316,10 @@ void websocket_write(struct webserver_t *client, char *data, uint16_t data_len) 
 
 #if defined(ESP8266)
 /*
- * Messages for websocket clients wait on the heap until the client has taken
- * them. A full update writes a few hundred of them in one go, faster than any
- * client can take them: with an open web page that used up the heap and
- * restarted the device. Below this reserve new messages are dropped instead.
+ * A second limit next to WEBSOCKET_MAX_QUEUE, which is per client: several open
+ * web pages together can still queue more than the heap holds (five clients with
+ * a full queue need about 30 kB, a KNX build with rules has about 20 kB free).
+ * Below this reserve of free heap new messages are dropped for all clients.
  */
 #define WEBSOCKET_MIN_FREE_HEAP 8192
 static bool websocket_room(void) {

@@ -20,6 +20,8 @@ Everything is built twice, with the group address limits of the ESP32 and of the
 | ---- | ---- |
 | `text` | group addresses, individual addresses and datapoint types as text; every value and command name of the firmware resolves and has a usable default datapoint type; the configuration file format and its error messages |
 | `device` | start, joining the multicast group, the exact bytes of telegrams for every supported datapoint type, send on change only, values that do not fit, read requests, commands from the bus (including negative and fractional values), telegrams that must be ignored (wrong size, value addresses, foreign addresses, garbage), network loss and recovery |
+| `encode` | the bytes of every supported datapoint type at and beyond its limits, rounding, empty and non-numeric text |
+| `decode` | the command text for the limits of every supported datapoint type, values that are refused |
 | `limits` | the largest allowed configuration loads into the stack's table memory, a full update of all values stays below the KNX IP rate limit and loses nothing |
 | `empty` | KNX enabled without any group address |
 

@@ -126,7 +126,8 @@ The page proposes a datapoint type for every value and command. You can use any 
 | ---- | ---- |
 | 1.xxx | on/off states (`1.001` switch) |
 | 5.001 | percent 0 to 100 |
-| 5.010, 20.xxx, 17.001, 18.001 | whole numbers 0 to 255, modes |
+| 5.010, 20.xxx | whole numbers 0 to 255, modes |
+| 17.001 / 18.001 | scene number 0 to 63 / scene control, only the "learn" bit (0 or 1) |
 | 6.010 | whole numbers -128 to 127 |
 | 7.001 / 8.001 | whole numbers 0 to 65535 / -32768 to 32767 |
 | 9.xxx | 2 byte float: `9.001` temperature, `9.002` temperature difference, `9.024` power in kW |

@@ -34,7 +34,7 @@ KNX_FLAGS = ["-DUSE_KNX", "-DMASK_VERSION=0x57B0", "-DKNX_NO_AUTOMATIC_GLOBAL_IN
              "-DKNX_NO_PRINT", "-DSMALL_GROUPOBJECT"]
 # Group address limits of the two boards (HeishaKnx.h).
 BOARDS = {"esp32": [], "esp8266": ["-DHEISHA_KNX_MAX_TX=32", "-DHEISHA_KNX_MAX_RX=16"]}
-SUITES = ["text", "device", "limits", "empty"]
+SUITES = ["text", "device", "encode", "decode", "limits", "empty"]
 
 
 def find_knx_library():

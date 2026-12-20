@@ -4043,6 +4043,16 @@ function knxText(){
   });
   return lines.join('\n') + '\n';
 }
+// Marks a button as working; returns true if it already was. Not with the "disabled" attribute:
+// a disabled button under the mouse pointer swallows the mouse wheel and drops the keyboard
+// focus, and the page can no longer be scrolled.
+function knxBusy(button, busy){
+  if (busy && button.dataset.busy) { return true; }
+  if (busy) { button.dataset.busy = '1'; } else { delete button.dataset.busy; }
+  button.setAttribute('aria-disabled', busy ? 'true' : 'false');
+  button.style.opacity = busy ? '0.6' : '';
+  return false;
+}
 function knxResult(id, ok, text){
   var result = document.getElementById(id);
   result.style.color = ok === null ? '' : (ok ? 'var(--green)' : 'var(--red)');
@@ -4050,7 +4060,7 @@ function knxResult(id, ok, text){
 }
 function knxSave(){
   var button = document.getElementById('knxSave');
-  button.disabled = true;
+  if (knxBusy(button, true)) { return; }
   knxResult('knxResult', null, 'Saving...');
   var abort = new AbortController();
   var timer = setTimeout(function(){ abort.abort(); }, 10000); // an answer that got lost must not leave "Saving..." forever
@@ -4064,18 +4074,18 @@ function knxSave(){
       } else {
         // "line n": line 1 is the individual address, the rows follow
         knxResult('knxResult', false, text.replace(/^ERROR: /, 'Not saved: '));
-        button.disabled = false;
+        knxBusy(button, false);
       }
     })
     .catch(function(){
       clearTimeout(timer);
       knxResult('knxResult', false, 'No answer from HeishaMon. Reload this page to see whether the settings were saved.');
-      button.disabled = false;
+      knxBusy(button, false);
     });
 }
 function knxAddRules(){
   var button = document.getElementById('knxAddRules');
-  button.disabled = true;
+  if (knxBusy(button, true)) { return; }
   knxResult('knxRulesResult', null, 'Adding...');
   fetch('/knxaddrules', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'add=1'})
     .then(function(response){ return response.text(); })
@@ -4088,11 +4098,11 @@ function knxAddRules(){
       }
       var ok = text.indexOf('OK') === 0;
       knxResult('knxRulesResult', ok, ok ? text.replace(/^OK: /, '') + '.' : text.replace(/^ERROR: /, ''));
-      button.disabled = false;
+      knxBusy(button, false);
     })
     .catch(function(){
       knxResult('knxRulesResult', false, 'No answer from HeishaMon.');
-      button.disabled = false;
+      knxBusy(button, false);
     });
 }
 function knxRulesOutcome(button, tries){
@@ -4109,10 +4119,10 @@ function knxRulesOutcome(button, tries){
     } else {
       knxResult('knxRulesResult', false, 'No result from HeishaMon. Check on the Rules page whether the rules are there.');
     }
-    button.disabled = false;
+    knxBusy(button, false);
   }).catch(function(){
     knxResult('knxRulesResult', false, 'No answer from HeishaMon. Check on the Rules page whether the rules are there.');
-    button.disabled = false;
+    knxBusy(button, false);
   });
 }
 document.addEventListener('DOMContentLoaded', function(){

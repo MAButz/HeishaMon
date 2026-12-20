@@ -126,7 +126,8 @@ Die Seite schlägt für jeden Wert und jeden Befehl einen Datenpunkttyp vor. Du 
 | ---- | ---- |
 | 1.xxx | Ein/Aus-Zustände (`1.001` Schalten) |
 | 5.001 | Prozent 0 bis 100 |
-| 5.010, 20.xxx, 17.001, 18.001 | ganze Zahlen 0 bis 255, Betriebsarten |
+| 5.010, 20.xxx | ganze Zahlen 0 bis 255, Betriebsarten |
+| 17.001 / 18.001 | Szenennummer 0 bis 63 / Szenensteuerung, nur das Bit „Lernen“ (0 oder 1) |
 | 6.010 | ganze Zahlen -128 bis 127 |
 | 7.001 / 8.001 | ganze Zahlen 0 bis 65535 / -32768 bis 32767 |
 | 9.xxx | 2-Byte-Gleitkomma: `9.001` Temperatur, `9.002` Temperaturdifferenz, `9.024` Leistung in kW |

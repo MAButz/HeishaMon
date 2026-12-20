@@ -1846,11 +1846,13 @@ void switchSerial() {
   heatpumpSerial.end();
   heatpumpSerial.begin(9600, SERIAL_8E1); //on normal tx/rx esp8266
   heatpumpSerial.flush();
+#ifndef HEISHAMON_HEATPUMP_ON_USB
   //swap to gpio13 (D7) and gpio15 (D8)
   heatpumpSerial.swap();
   //turn on GPIO's on tx/rx for opentherm part
   pinMode(1, FUNCTION_3);
   pinMode(3, FUNCTION_3);
+#endif // bench test builds keep the heat pump on the USB serial (gpio1/gpio3), see tests/bench
 #elif defined(ESP32)
   // need to create new serial startup config for ESP32
   heatpumpSerial.flush();
@@ -2485,7 +2487,7 @@ void loop() {
   timerqueue_update();
   publishRulesState(false);
   publishGPIOStates(mqtt_client, heishamonSettings.gpioSettings, heishamonSettings.mqtt_topic_base, heishamonSettings.opentherm, heishamonSettings.listenonly, heishamonSettings.updateAllTime); // after the rules timers, so rule changes are published in the same loop
-  #ifdef ESP32
-  delay(1); // to keep watchdog happy
-  #endif
+  // ESP32: to keep watchdog happy. ESP8266: without a pause the WiFi part of the chip does not get
+  // enough time and drops most packets (measured: 50-90 % of the pings lost, none with the pause)
+  delay(1);
 }

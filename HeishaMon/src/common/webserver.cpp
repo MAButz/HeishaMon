@@ -2212,8 +2212,28 @@ void websocket_write(struct webserver_t *client, char *data, uint16_t data_len) 
   client->step = WEBSERVER_CLIENT_SENDING;
 }
 
+#if defined(ESP8266)
+/*
+ * Messages for websocket clients wait on the heap until the client has taken
+ * them. A full update writes a few hundred of them in one go, faster than any
+ * client can take them: with an open web page that used up the heap and
+ * restarted the device. Below this reserve new messages are dropped instead.
+ */
+#define WEBSOCKET_MIN_FREE_HEAP 8192
+static bool websocket_room(void) {
+  return ESP.getFreeHeap() > WEBSOCKET_MIN_FREE_HEAP;
+}
+#else
+static bool websocket_room(void) {
+  return true;
+}
+#endif
+
 void websocket_write_all(char *data, uint16_t data_len) {
   uint8_t i = 0;
+  if(!websocket_room()) {
+    return;
+  }
   for(i=0;i<WEBSERVER_MAX_CLIENTS;i++) {
     if(clients[i].data.is_websocket == 1 && clients[i].data.step != WEBSERVER_CLIENT_CLOSE) {
       websocket_write(&clients[i].data, data, data_len);
@@ -2223,6 +2243,9 @@ void websocket_write_all(char *data, uint16_t data_len) {
 
 void websocket_write_all_P(PGM_P data, uint16_t data_len) {
   uint8_t i = 0;
+  if(!websocket_room()) {
+    return;
+  }
   for(i=0;i<WEBSERVER_MAX_CLIENTS;i++) {
     if(clients[i].data.is_websocket == 1 && clients[i].data.step != WEBSERVER_CLIENT_CLOSE) {
       websocket_write_P(&clients[i].data, data, data_len);

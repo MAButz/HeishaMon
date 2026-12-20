@@ -118,6 +118,9 @@ class HeishaKnxPlatform : public Platform {
     }
 
     void setupMultiCast(uint32_t addr, uint16_t port) override {
+#ifdef HEISHA_KNX_TEST_MULTICAST
+      addr = HEISHA_KNX_TEST_MULTICAST; // bench test build: a private group, so nothing reaches a real KNX installation
+#endif
       _multicast = toIPAddress(addr);
       _port = port;
 #ifdef ESP8266
@@ -404,12 +407,25 @@ static const char *knxRulesAddState() {
 }
 
 // GET /knxdata: {"status": {...}, "values": [[name, dpt], ...], "commands": [[name, dpt], ...]}
+// The web server calls this from deep inside its send routine, which already holds a 1.4 kB buffer
+// on the 4 kB stack of the ESP8266: the text is built on the heap, a larger stack buffer here
+// overflows the stack and restarts the device.
 int handleKnxData(struct webserver_t *client) {
   const unsigned int parts = heishaKnxNamesJsonParts();
+  if (client->content > parts + 1) {
+    return 0; // sending nothing ends the response
+  }
+  if (client->content == parts + 1) {
+    webserver_send_content_P(client, PSTR("}"), 1);
+    return 0;
+  }
+  char *text = (char *)malloc(HEISHA_KNX_JSON_PART_SIZE);
+  if (text == NULL) {
+    return -1; // closes the connection
+  }
 
   if (client->content == 0) {
     char pa[16];
-    char head[400];
     char error[sizeof(knxStartError)];
     // the message can quote text from /knx.txt: keep the JSON valid whatever it contains
     size_t n = 0;
@@ -427,25 +443,23 @@ int handleKnxData(struct webserver_t *client) {
     } else if (knxStartError[0] != '\0') {
       state = "error";
     }
-    int len = snprintf_P(head, sizeof(head),
+    int len = snprintf_P(text, HEISHA_KNX_JSON_PART_SIZE,
                          PSTR("{\"status\":{\"state\":\"%s\",\"error\":\"%s\",\"enabled\":%d,\"pa\":\"%s\",\"tx\":%u,\"rx\":%u,\"sent\":%lu,\"received\":%lu,\"errors\":%lu,\"maxtx\":%d,\"maxrx\":%d,\"rulesadd\":\"%s\"},"),
                          state, error, heishamonSettings.knx ? 1 : 0, pa,
                          knx != nullptr ? (unsigned)knx->txCount() : 0U, knx != nullptr ? (unsigned)knx->rxCount() : 0U,
                          knx != nullptr ? (unsigned long)knx->telegramsSent() : 0UL, knx != nullptr ? (unsigned long)knx->telegramsReceived() : 0UL,
                          knx != nullptr ? (unsigned long)knx->conversionErrors() : 0UL, HEISHA_KNX_MAX_TX, HEISHA_KNX_MAX_RX, knxRulesAddState());
-    if (len >= (int)sizeof(head)) {
-      len = sizeof(head) - 1;
+    if (len >= HEISHA_KNX_JSON_PART_SIZE) {
+      len = HEISHA_KNX_JSON_PART_SIZE - 1;
     }
     webserver_send(client, 200, (char *)"application/json", 0);
-    webserver_send_content(client, head, len);
-  } else if (client->content <= parts) {
-    char part[HEISHA_KNX_JSON_PART_SIZE];
-    size_t len = heishaKnxNamesJson(client->content - 1, part, sizeof(part));
-    webserver_send_content(client, part, len);
-  } else if (client->content == parts + 1) {
-    webserver_send_content_P(client, PSTR("}"), 1);
+    webserver_send_content(client, text, len);
+  } else {
+    size_t len = heishaKnxNamesJson(client->content - 1, text, HEISHA_KNX_JSON_PART_SIZE);
+    webserver_send_content(client, text, len);
   }
-  return 0; // sending nothing ends the response
+  free(text);
+  return 0;
 }
 // GET /knxconfig: the configuration file as it is
 int handleKnxConfig(struct webserver_t *client) {
@@ -527,7 +541,9 @@ int knxSaveEnd(struct webserver_t *client) {
   if (ok) {
     len = snprintf_P(body, sizeof(body), PSTR("OK"));
     log_message((char *)"KNX: configuration saved, restarting");
-    timerqueue_insert(2, 0, -2); // restart: the KNX device is built once, at boot
+    // restart: the KNX device is built once, at boot. Not sooner: the web server needs up to two
+    // seconds to get this answer out (as for /reboot)
+    timerqueue_insert(5, 0, -2);
   } else {
     len = snprintf_P(body, sizeof(body), PSTR("ERROR: %s"), err);
   }

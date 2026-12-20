@@ -34,6 +34,9 @@ bool extraGPIOBlockedByListenOnly(bool listenOnly) {
 // either Opentherm has claimed it, or listen-only mode leaves its level shifter unpowered.
 static bool isGpioUnavailable(unsigned int pin, int pinIndex, bool openthermEnabled, bool listenOnly) {
   if (isOpenthermPin(pin, openthermEnabled)) return true;
+#ifdef HEISHAMON_HEATPUMP_ON_USB
+  if (pin == 1 || pin == 3) return true; // bench test build: the heat pump serial stays on these pins
+#endif
   if (pinIndex >= NUMGPIO_RELAY && extraGPIOBlockedByListenOnly(listenOnly)) return true;
   return false;
 }

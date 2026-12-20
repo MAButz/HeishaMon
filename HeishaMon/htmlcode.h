@@ -3799,12 +3799,15 @@ function knxSave(){
   var button = document.getElementById('knxSave');
   button.disabled = true;
   knxResult('knxResult', null, 'Saving...');
-  fetch('/saveknx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'config=' + encodeURIComponent(knxText())})
+  var abort = new AbortController();
+  var timer = setTimeout(function(){ abort.abort(); }, 10000); // an answer that got lost must not leave "Saving..." forever
+  fetch('/saveknx', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'config=' + encodeURIComponent(knxText()), signal:abort.signal})
     .then(function(response){ return response.text(); })
     .then(function(text){
+      clearTimeout(timer);
       if (text.trim() === 'OK') {
         knxResult('knxResult', true, 'Saved. HeishaMon restarts now...');
-        setTimeout(function(){ window.location.reload(); }, 12000);
+        setTimeout(function(){ window.location.reload(); }, 16000);
       } else {
         // "line n": line 1 is the individual address, the rows follow
         knxResult('knxResult', false, text.replace(/^ERROR: /, 'Not saved: '));
@@ -3812,7 +3815,8 @@ function knxSave(){
       }
     })
     .catch(function(){
-      knxResult('knxResult', false, 'Not saved: no answer from HeishaMon.');
+      clearTimeout(timer);
+      knxResult('knxResult', false, 'No answer from HeishaMon. Reload this page to see whether the settings were saved.');
       button.disabled = false;
     });
 }

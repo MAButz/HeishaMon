@@ -22,6 +22,8 @@ KNX is switched on in the **Settings** of the HeishaMon web interface, like the 
 
 The addresses are set on the **KNX** page of the menu. They can be prepared while KNX is still switched off.
 
+While KNX is switched on, the start page shows a **KNX** chip in the status bar (telegrams sent and received, or the state if KNX is not running) and a **KNX** tab with the linked group addresses and the current values.
+
 | Setting | Meaning |
 | ---- | ---- |
 | Individual address | The KNX address of HeishaMon itself (`area.line.device`, default `1.1.250`). It must be unique and should fit the line of your KNX IP router. |
@@ -40,6 +42,10 @@ Limits: 32 values and 16 commands on the small board, 64 values and 32 commands 
 - A read request (`GroupValueRead`) on the group address is answered with the current value as soon as the heat pump has reported it once.
 - Telegrams are spread out (about 30 per second at most), also when all values change at once after boot.
 - A value that does not fit its datapoint type (for example `-1` in an unsigned type) is not sent; the KNX page counts these.
+- After the network connection was lost, all known values are sent once more.
+- The topic groups of the MQTT settings do not matter: a value is sent to KNX also when its group is not published to MQTT.
+
+If the device crashes within the first minute after KNX has started, KNX stays off after the following restart (the KNX page says so), so that the web interface stays reachable. The next restart starts it again.
 
 ### Commands
 
@@ -152,10 +158,11 @@ Source files, all in `HeishaMon/` and all inside `#ifdef USE_KNX`:
 | ---- | ---- |
 | `HeishaKnx.h/.cpp` | the KNX device: configuration format, table loading, value conversion, send pacing. Runs on the device and in the simulation. |
 | `HeishaKnxNames.cpp` | names and default datapoint types, from the tables in `decode.h` and `commands.h` |
+| `HeishaKnxTables.h`, `HeishaKnxTopicAccess.h`, `HeishaKnxCommandAccess.h` | access to those tables, compiled into `decode.cpp` and `commands.cpp` so that the tables are not linked twice |
 | `HeishaKnxBridge.cpp` | ESP only: WiFi/Ethernet multicast, `/knx.txt`, commands to the heat pump, rule triggers, web endpoints |
 | `HeishaKnxRules.h` | the hot water one-shot ruleset, a copy of `Examples/Rules/KNX-DHW-One-Shot/rules.txt` |
 | `rules.cpp` | `knx#<name>` as rule event and variable |
-| `htmlcode.h`, `webfunctions.cpp` | the KNX page |
+| `htmlcode.h`, `webfunctions.cpp` | the KNX page, and the KNX chip and tab of the start page |
 
 Not implemented: KNX Data Secure, KNXnet/IP tunnelling, programming by ETS, 1-wire/S0/OpenTherm values on KNX, sending values from a rule to KNX.
 
@@ -181,6 +188,8 @@ KNX adds about 100 kB of flash on the ESP8266. The stack has been tested with ve
 **License:** thelsing/knx is licensed under the GPL-3.0. A firmware binary that contains it is a combined work that may only be distributed under the terms of the GPL-3.0 (which the MPL-2.0 of HeishaMon allows). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Simulation and tests
+
+To test on a bare ESP8266 board on USB, without a heat pump and without sending anything to a real KNX installation, see [tests/bench](tests/bench/README.md).
 
 `tests/knx/` runs the KNX code of the firmware together with the real stack on your computer, on a simulated bus. No device and no Arduino toolchain are needed, only `g++` and `python3`:
 

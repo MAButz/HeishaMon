@@ -12,6 +12,7 @@
 #include "src/common/webserver.h"
 
 #include <WiFiUdp.h>
+#include <new>
 #include <knx.h>
 
 #ifndef KNX_NO_PRINT
@@ -25,6 +26,7 @@ bool send_command(byte *command, int length);
 #define KNX_CONFIG_NEW "/knx.new"
 #define KNX_CONFIG_BAD "/knx.bad"
 #define KNX_FILE_CHUNK 128
+#define KNX_CONFIG_MAX_SIZE 4096 // the largest configuration (48 lines) is below 2.5 kB
 
 // ---- platform: the stack's view of the ESP ---------------------------------------
 
@@ -207,15 +209,41 @@ bool knxRuleValue(const char *name, float *value) {
   return true;
 }
 
-// A telegram arrived on a group address that is linked to a command.
+// A telegram arrived on a group address that is linked to a command. The stack calls this
+// from deep inside its receive path (a 512 byte frame buffer and several layers are on the
+// stack), and a command can run a rule and send to the heat pump: it is only noted here and
+// carried out by knxLoop().
+#define KNX_COMMAND_QUEUE 4
+static struct {
+  uint16_t id;
+  char value[16];
+} knxCommands[KNX_COMMAND_QUEUE];
+static uint8_t knxCommandFirst = 0;
+static uint8_t knxCommandCount = 0;
+
 static void knxCommand(uint16_t id, const char *value) {
+  if (knxCommandCount >= KNX_COMMAND_QUEUE) {
+    log_message((char *)"KNX: too many commands at once, one was dropped");
+    return;
+  }
+  uint8_t slot = (uint8_t)((knxCommandFirst + knxCommandCount) % KNX_COMMAND_QUEUE);
+  knxCommands[slot].id = id;
+  strncpy(knxCommands[slot].value, value, sizeof(knxCommands[slot].value) - 1);
+  knxCommands[slot].value[sizeof(knxCommands[slot].value) - 1] = '\0';
+  knxCommandCount++;
+}
+
+static void knxRunCommand(uint16_t id, char *msg) {
   char name[32];
-  char msg[32];
   char text[96];
   if (!heishaKnxName(id, name, sizeof(name))) {
     return;
   }
-  snprintf(msg, sizeof(msg), "%s", value);
+  for (char *c = msg; *c != '\0'; c++) {
+    if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) {
+      *c = ' '; // text (DPT 16) goes into the log, which the web page reads as JSON
+    }
+  }
   if (HEISHA_KNX_ID_TABLE(id) == HEISHA_KNX_TABLE_RULE) {
     // not a heat pump command: start the rule block "on knx#<name>"
     uint8_t index = HEISHA_KNX_ID_INDEX(id);
@@ -303,6 +331,33 @@ static bool knxBootAfterCrash() {
 #endif
 }
 
+// A mark that survives a reset: set when KNX starts, cleared after it has run for a minute.
+// A crash with the mark set may be caused by KNX; any later crash has another cause and must
+// not switch KNX off.
+#define KNX_START_MARK 0x4B4E5831UL
+#define KNX_START_MARK_TIME 60000UL
+#if defined(ESP8266)
+#define KNX_RTC_OFFSET 120 // user RTC memory, in 4 byte blocks
+static uint32_t knxStartMarkRead() {
+  uint32_t mark = 0;
+  ESP.rtcUserMemoryRead(KNX_RTC_OFFSET, &mark, sizeof(mark));
+  return mark;
+}
+static void knxStartMarkWrite(uint32_t mark) {
+  ESP.rtcUserMemoryWrite(KNX_RTC_OFFSET, &mark, sizeof(mark));
+}
+#else
+static RTC_NOINIT_ATTR uint32_t knxStartMarkValue;
+static uint32_t knxStartMarkRead() {
+  return knxStartMarkValue;
+}
+static void knxStartMarkWrite(uint32_t mark) {
+  knxStartMarkValue = mark;
+}
+#endif
+static bool knxStartMarked = false;
+static unsigned long knxStartedAt = 0;
+
 // Starts KNX if it is enabled in the settings. Without /knx.txt the device starts with
 // the default individual address and no group addresses.
 static void knxStart(bool atBoot) {
@@ -311,7 +366,11 @@ static void knxStart(bool atBoot) {
   }
   knxStartTried = true;
   knxStartError[0] = '\0';
-  HeishaKnxConfig *cfg = new HeishaKnxConfig();
+  HeishaKnxConfig *cfg = new (std::nothrow) HeishaKnxConfig();
+  if (cfg == nullptr) {
+    snprintf_P(knxStartError, sizeof(knxStartError), PSTR("out of memory"));
+    return;
+  }
   if (LittleFS.exists(HEISHA_KNX_CONFIG_FILE) && !knxReadConfig(HEISHA_KNX_CONFIG_FILE, *cfg, knxStartError, sizeof(knxStartError))) {
     // e.g. a value that no longer exists after a firmware update
     char text[96];
@@ -320,14 +379,23 @@ static void knxStart(bool atBoot) {
     delete cfg;
     return;
   }
-  if (atBoot && knxBootAfterCrash()) {
-    // Same protection as for the rules: after a crash KNX stays off for this boot,
-    // so the web interface is reachable to change the configuration or the firmware.
-    // A normal restart starts KNX again, and so does switching KNX off and on in the
-    // settings (the reset reason says nothing about a KNX that was not running).
+  if (atBoot && knxBootAfterCrash() && knxStartMarkRead() == KNX_START_MARK) {
+    // Same protection as for the rules: after a crash within the first minute of KNX, KNX
+    // stays off for this boot, so the web interface is reachable to change the configuration
+    // or the firmware. The next restart starts KNX again, and so does switching KNX off and
+    // on in the settings.
+    knxStartMarkWrite(0);
     snprintf_P(knxStartError, sizeof(knxStartError), PSTR("not started after a crash, restart to try again"));
-    log_message((char *)"KNX: not started because the last reset was a crash");
+    log_message((char *)"KNX: not started because it crashed right after the last start");
+#if defined(ESP8266)
+  } else if (ESP.getMaxFreeBlockSize() < 8192) {
+    // the stack needs about 5 kB in some fifty pieces; a failed allocation in there restarts the device
+    snprintf_P(knxStartError, sizeof(knxStartError), PSTR("not enough free memory, restart to try again"));
+#endif
   } else {
+    knxStartMarkWrite(KNX_START_MARK);
+    knxStartMarked = true;
+    knxStartedAt = millis();
     HeishaKnxPlatform *platform = new HeishaKnxPlatform();
     if (!platform->ready()) {
       snprintf_P(knxStartError, sizeof(knxStartError), PSTR("out of memory"));
@@ -364,16 +432,30 @@ void knxLoop() {
   if (knx == nullptr || !knx->running()) {
     return;
   }
-  bool up = knxNetworkUp();
-  uint32_t address = up ? (uint32_t)knxLocalIP() : 0;
-  if (knx->networkUp() && address != knxAddress) {
-    knx->network(false); // lost the network or got another address: join again
-  }
-  if (up && !knx->networkUp()) {
-    knxAddress = address;
-    knx->network(true);
+  static unsigned long networkChecked = 0;
+  if ((unsigned long)(millis() - networkChecked) >= 250) {
+    networkChecked = millis();
+    bool up = knxNetworkUp();
+    uint32_t address = up ? (uint32_t)knxLocalIP() : 0;
+    if (knx->networkUp() && address != knxAddress) {
+      knx->network(false); // lost the network or got another address: join again
+    }
+    if (up && !knx->networkUp()) {
+      knxAddress = address;
+      knx->network(true);
+    }
+    if (knxStartMarked && (unsigned long)(millis() - knxStartedAt) > KNX_START_MARK_TIME) {
+      knxStartMarked = false;
+      knxStartMarkWrite(0); // KNX has run for a minute: a crash from now on is not blamed on it
+    }
   }
   knx->loop();
+  while (knxCommandCount > 0) {
+    uint8_t slot = knxCommandFirst;
+    knxCommandFirst = (uint8_t)((knxCommandFirst + 1) % KNX_COMMAND_QUEUE);
+    knxCommandCount--;
+    knxRunCommand(knxCommands[slot].id, knxCommands[slot].value);
+  }
 }
 
 void knxPublish(uint8_t table, unsigned int index, const char *value) {
@@ -517,7 +599,11 @@ void knxSaveBegin(struct webserver_t *client) {
 void knxSaveData(struct webserver_t *client, const unsigned char *data, unsigned int len) {
   File *file = (File *)client->userdata;
   if (file != nullptr && *file && len > 0) {
-    file->write(data, len);
+    // a full file system or an upload far beyond any real configuration: closing the file
+    // makes knxSaveEnd() report the failure instead of storing a cut off configuration
+    if (file->size() + len > KNX_CONFIG_MAX_SIZE || file->write(data, len) != len) {
+      file->close();
+    }
   }
 }
 
@@ -544,12 +630,16 @@ int knxSaveEnd(struct webserver_t *client) {
   if (!written) {
     snprintf_P(err, sizeof(err), PSTR("could not write the file"));
   } else {
-    HeishaKnxConfig *cfg = new HeishaKnxConfig();
-    ok = knxReadConfig(KNX_CONFIG_NEW, *cfg, err, sizeof(err));
+    HeishaKnxConfig *cfg = new (std::nothrow) HeishaKnxConfig();
+    ok = (cfg != nullptr) && knxReadConfig(KNX_CONFIG_NEW, *cfg, err, sizeof(err));
+    if (cfg == nullptr) {
+      snprintf_P(err, sizeof(err), PSTR("out of memory"));
+    }
     delete cfg;
   }
   if (ok) {
-    LittleFS.remove(HEISHA_KNX_CONFIG_FILE);
+    // (rename replaces the old file in one step; removing it first would lose the
+    // configuration if the power fails in between)
     ok = LittleFS.rename(KNX_CONFIG_NEW, HEISHA_KNX_CONFIG_FILE);
     if (!ok) {
       snprintf_P(err, sizeof(err), PSTR("could not store the file"));

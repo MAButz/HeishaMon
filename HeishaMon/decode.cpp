@@ -380,6 +380,11 @@ void decode_heatpump_data(char* data, char* actData, PubSubClient &mqtt_client, 
       updateTopic[Topic_Number] = true;
     }
 
+#ifdef USE_KNX
+    if (updateTime || updateTopic[Topic_Number]) {
+      knxPublish(HEISHA_KNX_TABLE_TOP, Topic_Number, Topic_Value.c_str()); // also when its topic group is not published to MQTT
+    }
+#endif
     if ((updateTime || updateTopic[Topic_Number]) && topicEnabled(Topic_Number)) {
       char log_msg[256];
       char mqtt_topic[256];
@@ -389,9 +394,6 @@ void decode_heatpump_data(char* data, char* actData, PubSubClient &mqtt_client, 
       }
       sprintf_P(mqtt_topic, PSTR("%s/%s/%s"), mqtt_topic_base, mqtt_topic_values, topics[Topic_Number]);
       mqtt_client.publish(mqtt_topic, Topic_Value.c_str(), MQTT_RETAIN_VALUES);
-#ifdef USE_KNX
-      knxPublish(HEISHA_KNX_TABLE_TOP, Topic_Number, Topic_Value.c_str());
-#endif
     }
   }
   memcpy(actData, data, DATASIZE);
@@ -520,3 +522,7 @@ void decode_optional_heatpump_data(char* data, char* actOptData, PubSubClient & 
   }
 
 }
+
+#ifdef USE_KNX
+#include "HeishaKnxTopicAccess.h" // the KNX names read the tables of decode.h through this file
+#endif

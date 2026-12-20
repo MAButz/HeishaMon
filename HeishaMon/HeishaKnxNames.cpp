@@ -1,19 +1,19 @@
 // Names of the HeishaMon values and commands that can be linked to KNX group
 // addresses, taken from the same tables MQTT uses (decode.h / commands.h).
+// (Through HeishaKnxTables.h: including the two headers here would link a second copy of
+// their tables, 12 kB of flash.)
 
 #ifdef USE_KNX
 
 #include <Arduino.h>
 #include "HeishaKnx.h"
-#include "commands.h"
-#include "decode.h"
+#include "HeishaKnxTables.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define NUMBER_OF_COMMANDS (sizeof(commands) / sizeof(commands[0]))
-#define NUMBER_OF_OPT_COMMANDS (sizeof(optionalCommands) / sizeof(optionalCommands[0]))
+#define KNX_NAME_LEN 48 // the longest value name has 41 characters, the longest command name 31
 
 static const char *const ruleNames[] = { HEISHA_KNX_RULE_NAMES };
 #define NUMBER_OF_RULES (sizeof(ruleNames) / sizeof(ruleNames[0]))
@@ -31,15 +31,15 @@ int heishaKnxRuleIndex(const char *name, size_t len) {
 unsigned int heishaKnxTableSize(uint8_t table) {
   switch (table) {
     case HEISHA_KNX_TABLE_TOP:
-      return NUMBER_OF_TOPICS;
     case HEISHA_KNX_TABLE_XTOP:
-      return NUMBER_OF_TOPICS_EXTRA;
     case HEISHA_KNX_TABLE_OPT:
-      return NUMBER_OF_OPT_TOPICS;
+      return heishaKnxTopicCount(table);
     case HEISHA_KNX_TABLE_CMD:
-      return NUMBER_OF_COMMANDS;
-    case HEISHA_KNX_TABLE_OPTCMD:
-      return NUMBER_OF_OPT_COMMANDS;
+    case HEISHA_KNX_TABLE_OPTCMD: {
+        // the index of a name is one byte of its id (HEISHA_KNX_ID)
+        unsigned int count = heishaKnxCommandCount(table == HEISHA_KNX_TABLE_OPTCMD);
+        return count < 256 ? count : 256;
+      }
     case HEISHA_KNX_TABLE_RULE:
       return NUMBER_OF_RULES;
   }
@@ -54,46 +54,35 @@ bool heishaKnxName(uint16_t id, char *buf, size_t len) {
   }
   switch (table) {
     case HEISHA_KNX_TABLE_TOP:
-      snprintf_P(buf, len, PSTR("%s"), topics[index]);
-      return true;
     case HEISHA_KNX_TABLE_XTOP:
-      snprintf_P(buf, len, PSTR("%s"), xtopics[index]);
-      return true;
     case HEISHA_KNX_TABLE_OPT:
-      snprintf_P(buf, len, PSTR("%s"), optTopics[index]);
+      snprintf_P(buf, len, PSTR("%s"), heishaKnxTopicName(table, index));
       return true;
-    case HEISHA_KNX_TABLE_CMD: {
-        cmdStruct tmp;
-        memcpy_P(&tmp, &commands[index], sizeof(tmp));
-        snprintf(buf, len, "%s", tmp.name);
-        return true;
-      }
-    case HEISHA_KNX_TABLE_OPTCMD: {
-        optCmdStruct tmp;
-        memcpy_P(&tmp, &optionalCommands[index], sizeof(tmp));
-        snprintf(buf, len, "%s", tmp.name);
-        return true;
-      }
+    case HEISHA_KNX_TABLE_CMD:
+    case HEISHA_KNX_TABLE_OPTCMD:
+      return heishaKnxCommandName(table == HEISHA_KNX_TABLE_OPTCMD, index, buf, len);
     case HEISHA_KNX_TABLE_RULE:
-      snprintf(buf, len, "%s", ruleNames[index]);
-      return true;
+      strncpy(buf, ruleNames[index], len - 1);
+      break;
+    default:
+      return false;
   }
-  return false;
+  buf[len - 1] = '\0';
+  return true;
 }
 
 // Compares a name with entry `index` of a table, without copying it out of flash.
 static bool nameIs(uint8_t table, unsigned int index, const char *name) {
   switch (table) {
     case HEISHA_KNX_TABLE_TOP:
-      return strcmp_P(name, topics[index]) == 0;
     case HEISHA_KNX_TABLE_XTOP:
-      return strcmp_P(name, xtopics[index]) == 0;
     case HEISHA_KNX_TABLE_OPT:
-      return strcmp_P(name, optTopics[index]) == 0;
+      return strcmp_P(name, heishaKnxTopicName(table, index)) == 0;
     case HEISHA_KNX_TABLE_CMD:
-      return strcmp_P(name, commands[index].name) == 0;
-    case HEISHA_KNX_TABLE_OPTCMD:
-      return strcmp_P(name, optionalCommands[index].name) == 0;
+    case HEISHA_KNX_TABLE_OPTCMD: {
+        char command[KNX_NAME_LEN];
+        return heishaKnxCommandName(table == HEISHA_KNX_TABLE_OPTCMD, index, command, sizeof(command)) && strcmp(name, command) == 0;
+      }
     case HEISHA_KNX_TABLE_RULE:
       return strcmp(name, ruleNames[index]) == 0;
   }
@@ -214,7 +203,7 @@ size_t heishaKnxNamesJson(unsigned int part, char *buf, size_t len) {
     }
     if (jsonUsable(table, i) && used < len) {
       const uint16_t id = HEISHA_KNX_ID(table, i);
-      char name[MAX_TOPIC_LEN];
+      char name[KNX_NAME_LEN];
       char dpt[12];
       heishaKnxName(id, name, sizeof(name));
       heishaKnxDptHint(id, dpt, sizeof(dpt));
@@ -230,29 +219,6 @@ size_t heishaKnxNamesJson(unsigned int part, char *buf, size_t len) {
     buf[used] = '\0';
   }
   return used < len ? used : len - 1;
-}
-
-static const char *valueHint(const char **description) {
-  int modes = atoi(description[0]);
-  if (modes == 2) {
-    return "1.001"; // two states: switch
-  }
-  if (modes > 2) {
-    return "5.010"; // mode number
-  }
-  if (description == Celsius) return "9.001";
-  if (description == Kelvin) return "9.002";
-  if (description == Kilowatt) return "9.024";
-  if (description == Watt) return "14.056";
-  if (description == Hertz) return "14.033";
-  if (description == Ampere) return "14.019";
-  if (description == Percent) return "5.001";
-  if (description == ErrorState || description == Model) return "16.000";
-  if (description == Counter || description == Hours || description == Minutes || description == RotationsPerMin
-      || description == Duty || description == Steps || description == ZoneConfiguration) {
-    return "12.001"; // whole numbers
-  }
-  return "14.000"; // any other measurement: 4 byte float
 }
 
 static bool endsWith(const char *text, const char *suffix) {
@@ -286,13 +252,9 @@ void heishaKnxDptHint(uint16_t id, char *buf, size_t len) {
   if (index < heishaKnxTableSize(table)) {
     switch (table) {
       case HEISHA_KNX_TABLE_TOP:
-        hint = valueHint(topicDescription[index]);
-        break;
       case HEISHA_KNX_TABLE_XTOP:
-        hint = valueHint(xtopicDescription[index]);
-        break;
       case HEISHA_KNX_TABLE_OPT:
-        hint = valueHint(opttopicDescription[index]);
+        hint = heishaKnxTopicDpt(table, index);
         break;
       case HEISHA_KNX_TABLE_RULE:
         hint = "1.001"; // a rule is typically started by a push button

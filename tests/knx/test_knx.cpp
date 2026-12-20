@@ -485,6 +485,7 @@ static void suiteDevice() {
   dev.peerWrite(GA("5/5/5"), { 0x01 }, true);          // not ours
   dev.peerWrite(GA("1/1/2"), { 0x01 }, true);          // wrong size for 9.001
   dev.peerWrite(GA("1/1/3"), { 0x00, 0x04 });          // wrong size for 5.010
+  dev.peerWrite(GA("1/1/2"), { 0x7F, 0xFF });          // the "invalid" value of 9.001
   dev.platform.toDevice.push_back({ 0x06, 0x10, 0x05 });  // truncated frame
   dev.platform.toDevice.push_back(Bytes(40, 0xFF));       // garbage
   dev.platform.toDevice.push_back(knxpeer::routingIndication(SimDevice::PEER_ADDRESS, GA("1/1/1"), KnxTelegram::Response, { 0x01 }, true)); // an answer to someone's read
@@ -526,9 +527,24 @@ static void suiteDevice() {
   CHECK_EQ(dev.sent().size(), (size_t)0);
   dev.knx.network(true);
   CHECK(dev.platform.joined);
+  dev.run(600);
+  // every value the device knows is announced again, once, with its latest value
+  // (a telegram sent while the connection broke down is lost without a trace)
+  std::vector<KnxTelegram> again = dev.sent();
+  CHECK(again.size() > 1);
+  int dhw = 0;
+  for (size_t i = 0; i < again.size(); i++) {
+    for (size_t j = i + 1; j < again.size(); j++) {
+      CHECK(again[i].destination != again[j].destination);
+    }
+    if (again[i].data == knxpeer::dpt9(49.0)) {
+      dhw++;
+    }
+    CHECK(again[i].data != knxpeer::dpt9(48.0));
+  }
+  CHECK_EQ(dhw, 1);
   dev.run(300);
-  t = only(dev.sent()); // only the latest value
-  CHECK_EQ(t.data, knxpeer::dpt9(49.0));
+  CHECK_EQ(dev.sent().size(), (size_t)0);
 }
 
 // ---- suite: limits -------------------------------------------------------------

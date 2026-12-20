@@ -192,15 +192,36 @@ void heishaKnxFormatPA(uint16_t pa, char *buf, size_t len) {
   snprintf(buf, len, "%u.%u.%u", (unsigned)(pa >> 12), (unsigned)((pa >> 8) & 15), (unsigned)(pa & 0xFF));
 }
 
+// ---- message texts -------------------------------------------------------------
+
+// On the ESP8266 a plain string literal occupies RAM. The messages of this file (about
+// 1 kB) stay in flash with T("...") and are copied out with copyText() when needed.
+#if defined(ESP8266)
+#include <pgmspace.h>
+#define T(text) PSTR(text)
+#else
+#define T(text) (text)
+#endif
+
+static void copyText(char *to, size_t len, const char *text) {
+  if (to == nullptr || len == 0) {
+    return;
+  }
+#if defined(ESP8266)
+  strncpy_P(to, text, len - 1);
+#else
+  strncpy(to, text, len - 1);
+#endif
+  to[len - 1] = '\0';
+}
+
 // ---- configuration file -------------------------------------------------------
 
 static void setError(char *err, size_t errLen, const char *message, const char *detail) {
-  if (err != nullptr && errLen > 0) {
-    if (detail != nullptr) {
-      snprintf(err, errLen, "%s '%s'", message, detail);
-    } else {
-      snprintf(err, errLen, "%s", message);
-    }
+  copyText(err, errLen, message);
+  if (err != nullptr && detail != nullptr) {
+    size_t used = strlen(err);
+    snprintf(err + used, errLen - used, " '%s'", detail);
   }
 }
 
@@ -258,7 +279,7 @@ bool heishaKnxParseLine(HeishaKnxConfig &cfg, const char *line, HeishaKnxResolve
   }
   const char *equals = strchr(line, '=');
   if (equals == nullptr) {
-    setError(err, errLen, "expected key=value", nullptr);
+    setError(err, errLen, T("expected key=value"), nullptr);
     return false;
   }
   size_t keyLen = (size_t)(equals - line);
@@ -274,7 +295,7 @@ bool heishaKnxParseLine(HeishaKnxConfig &cfg, const char *line, HeishaKnxResolve
 
   if (keyLen == 2 && strncmp(line, "pa", 2) == 0) {
     if (!nextField(&value, field, sizeof(field)) || !heishaKnxParsePA(field, &cfg.pa)) {
-      setError(err, errLen, "invalid individual address (use area.line.device, for example 1.1.250)", nullptr);
+      setError(err, errLen, T("invalid individual address (use area.line.device, for example 1.1.250)"), nullptr);
       return false;
     }
     return true;
@@ -283,36 +304,36 @@ bool heishaKnxParseLine(HeishaKnxConfig &cfg, const char *line, HeishaKnxResolve
   bool tx = (keyLen == 2 && strncmp(line, "tx", 2) == 0);
   bool rx = (keyLen == 2 && strncmp(line, "rx", 2) == 0);
   if (!tx && !rx) {
-    setError(err, errLen, "unknown setting", nullptr);
+    setError(err, errLen, T("unknown setting"), nullptr);
     return false;
   }
 
   HeishaKnxEntry entry;
   if (!nextField(&value, field, sizeof(field)) || resolve == nullptr || !resolve(rx, field, &entry.id)) {
-    setFieldError(err, errLen, field, rx ? "no command selected" : "no value selected", rx ? "unknown command" : "unknown value");
+    setFieldError(err, errLen, field, rx ? T("no command selected") : T("no value selected"), rx ? T("unknown command") : T("unknown value"));
     return false;
   }
   if (!nextField(&value, field, sizeof(field)) || !heishaKnxParseDpt(field, &entry.dptMain, &entry.dptSub) || !heishaKnxDptSupported(entry.dptMain, entry.dptSub)) {
-    setFieldError(err, errLen, field, "no datapoint type", "unsupported datapoint type");
+    setFieldError(err, errLen, field, T("no datapoint type"), T("unsupported datapoint type"));
     return false;
   }
   if (!nextField(&value, field, sizeof(field)) || !heishaKnxParseGA(field, &entry.ga) || *value != '\0') {
-    setFieldError(err, errLen, field, "no group address", "invalid group address");
+    setFieldError(err, errLen, field, T("no group address"), T("invalid group address"));
     return false;
   }
   if (groupAddressUsed(cfg, entry.ga)) {
-    setError(err, errLen, "group address is used more than once", field);
+    setError(err, errLen, T("group address is used more than once"), field);
     return false;
   }
   if (tx) {
     if (cfg.txCount >= HEISHA_KNX_MAX_TX) {
-      setError(err, errLen, "too many values to send", nullptr);
+      setError(err, errLen, T("too many values to send"), nullptr);
       return false;
     }
     cfg.tx[cfg.txCount++] = entry;
   } else {
     if (cfg.rxCount >= HEISHA_KNX_MAX_RX) {
-      setError(err, errLen, "too many commands to receive", nullptr);
+      setError(err, errLen, T("too many commands to receive"), nullptr);
       return false;
     }
     cfg.rx[cfg.rxCount++] = entry;
@@ -334,7 +355,7 @@ bool heishaKnxParseConfig(const char *text, HeishaKnxConfig &cfg, HeishaKnxResol
       line[len] = '\0';
       ok = heishaKnxParseLine(cfg, line, resolve, message, sizeof(message));
     } else {
-      snprintf(message, sizeof(message), "line too long");
+      copyText(message, sizeof(message), T("line too long"));
     }
     if (!ok) {
       if (err != nullptr && errLen > 0) {
@@ -360,15 +381,15 @@ size_t HeishaKnx::tableMemorySize() {
 
 HeishaKnx::HeishaKnx(Platform &platform, CommandFn command, LogFn log)
   : _platform(platform), _command(command), _log(log) {
-  memset(_pending, 0, sizeof(_pending));
+  _pending = 0;
   _error[0] = '\0';
 }
 
 void HeishaKnx::fail(const char *message) {
-  snprintf(_error, sizeof(_error), "%s", message);
+  copyText(_error, sizeof(_error), message);
   if (_log != nullptr) {
     char text[96];
-    snprintf(text, sizeof(text), "KNX: %s", message);
+    snprintf(text, sizeof(text), "KNX: %s", _error);
     _log(text);
   }
 }
@@ -418,11 +439,11 @@ bool HeishaKnx::loadTable(int objectType, const uint8_t *data, uint32_t size) {
 
 bool HeishaKnx::begin(const HeishaKnxConfig &cfg) {
   if (_bau != nullptr || instance != nullptr) {
-    fail("already started");
+    fail(T("already started"));
     return false;
   }
   if (cfg.txCount > HEISHA_KNX_MAX_TX || cfg.rxCount > HEISHA_KNX_MAX_RX) {
-    fail("too many group addresses");
+    fail(T("too many group addresses"));
     return false;
   }
 
@@ -435,12 +456,12 @@ bool HeishaKnx::begin(const HeishaKnxConfig &cfg) {
 
   for (uint16_t i = 0; i < count; i++) {
     if (dptSizeCode(_entries[i].dptMain) < 0 || _entries[i].ga == 0) {
-      fail("invalid group address configuration");
+      fail(T("invalid group address configuration"));
       return false;
     }
     for (uint16_t j = 0; j < i; j++) {
       if (_entries[j].ga == _entries[i].ga) {
-        fail("group address is used more than once");
+        fail(T("group address is used more than once"));
         return false;
       }
     }
@@ -484,7 +505,7 @@ bool HeishaKnx::begin(const HeishaKnxConfig &cfg) {
   ok = ok && loadTable(OT_APPLICATION_PROG, nullptr, 0); // no ETS parameters
 
   if (!ok || !_bau->configured()) {
-    fail("could not load the KNX tables");
+    fail(T("could not load the KNX tables"));
     return false;
   }
 
@@ -502,7 +523,9 @@ bool HeishaKnx::begin(const HeishaKnxConfig &cfg) {
     char pa[16];
     char text[96];
     heishaKnxFormatPA(_pa, pa, sizeof(pa));
-    snprintf(text, sizeof(text), "KNX: started as %s, sending %u values, listening on %u group addresses", pa, (unsigned)_txCount, (unsigned)_rxCount);
+    char format[80];
+    copyText(format, sizeof(format), T("KNX: started as %s, sending %u values, listening on %u group addresses"));
+    snprintf(text, sizeof(text), format, pa, (unsigned)_txCount, (unsigned)_rxCount);
     _log(text);
   }
   return true;
@@ -514,8 +537,19 @@ void HeishaKnx::network(bool up) {
   }
   _netUp = up;
   _bau->enabled(up); // joins or leaves the KNX multicast group
+  if (up) {
+    // A telegram that went out while the connection was breaking down is lost without a trace,
+    // and other devices may have missed changes: announce every known value again.
+    for (uint8_t i = 0; i < _txCount; i++) {
+      if (_bau->groupObjectTable().get((uint16_t)(i + 1)).initialized()) {
+        _pending |= (uint64_t)1 << i;
+      }
+    }
+  }
   if (_log != nullptr) {
-    _log(up ? "KNX: network up, joined 224.0.23.12" : "KNX: network down");
+    char text[40];
+    copyText(text, sizeof(text), up ? T("KNX: network up, joined 224.0.23.12") : T("KNX: network down"));
+    _log(text);
   }
 }
 
@@ -526,12 +560,15 @@ void HeishaKnx::loop() {
   _bau->loop();
 
   // release one changed value at a time so a burst can not exceed the bus rate limit
-  if ((uint32_t)(millis() - _lastSend) < HEISHA_KNX_SEND_INTERVAL) {
+  if (_pending == 0 || (uint32_t)(millis() - _lastSend) < HEISHA_KNX_SEND_INTERVAL) {
     return;
   }
-  for (uint8_t n = 0; n < _txCount; n++) {
-    uint8_t i = (uint8_t)((_nextPending + n) % _txCount);
-    if (!_pending[i]) {
+  uint8_t i = _nextPending;
+  for (uint8_t n = 0; n < _txCount; n++, i++) {
+    if (i >= _txCount) {
+      i = 0;
+    }
+    if (!((_pending >> i) & 1)) {
       continue;
     }
     GroupObject &go = _bau->groupObjectTable().get((uint16_t)(i + 1));
@@ -540,7 +577,7 @@ void HeishaKnx::loop() {
     if (go.commFlag() == WriteRequest) {
       continue;
     }
-    _pending[i] = false;
+    _pending &= ~((uint64_t)1 << i);
     _nextPending = (uint8_t)(i + 1);
     _lastSend = millis();
     _sent++;
@@ -594,7 +631,7 @@ void HeishaKnx::publish(uint16_t id, const char *value) {
     if (!go.initialized()) {
       go.commFlag(Ok); // the object now answers read requests
     }
-    _pending[i] = true;
+    _pending |= (uint64_t)1 << i;
   }
 }
 
@@ -615,6 +652,9 @@ bool HeishaKnx::decode(const HeishaKnxEntry &entry, GroupObject &go, char *value
     return false;
   }
   double number = (double)decoded;
+  if (!isfinite(number) || (entry.dptMain == 9 && number > 670000)) {
+    return false; // not a number, or the "invalid" value of DPT 9 (0x7FFF)
+  }
   if (entry.dptMain == 6 && entry.dptSub != 20 && number > 127) {
     number -= 256; // the stack (1.5.0) hands out signed 8 bit values as unsigned
   }

@@ -22,6 +22,8 @@ KNX wird in den **Einstellungen** (Settings) der Weboberfläche eingeschaltet, w
 
 Die Adressen werden auf der Seite **KNX** im Menü eingestellt. Sie lassen sich schon vorbereiten, während KNX noch ausgeschaltet ist.
 
+Solange KNX eingeschaltet ist, zeigt die Startseite in der Statusleiste ein Feld **KNX** (gesendete und empfangene Telegramme, oder den Zustand, wenn KNX nicht läuft) und einen Reiter **KNX** mit den verknüpften Gruppenadressen und den aktuellen Werten.
+
 | Einstellung | Bedeutung |
 | ---- | ---- |
 | Individual address | Die physikalische KNX-Adresse von HeishaMon (`Bereich.Linie.Gerät`, Standard `1.1.250`). Sie muss eindeutig sein und zur Linie deines KNX-IP-Routers passen. |
@@ -40,6 +42,10 @@ Grenzen: 32 Werte und 16 Befehle auf der kleinen Platine, 64 Werte und 32 Befehl
 - Eine Leseanfrage (`GroupValueRead`) auf der Gruppenadresse wird mit dem aktuellen Wert beantwortet, sobald die Wärmepumpe ihn einmal gemeldet hat.
 - Telegramme werden zeitlich verteilt (höchstens etwa 30 pro Sekunde), auch wenn sich nach dem Start alle Werte auf einmal ändern.
 - Ein Wert, der nicht in seinen Datenpunkttyp passt (zum Beispiel `-1` in einem vorzeichenlosen Typ), wird nicht gesendet; die KNX-Seite zählt diese Fälle.
+- Nach einem Verlust der Netzwerkverbindung werden alle bekannten Werte einmal neu gesendet.
+- Die Topic-Gruppen der MQTT-Einstellungen spielen keine Rolle: Ein Wert geht auch dann auf KNX, wenn seine Gruppe nicht per MQTT veröffentlicht wird.
+
+Stürzt das Gerät in der ersten Minute nach dem Start von KNX ab, bleibt KNX nach dem folgenden Neustart aus (die KNX-Seite zeigt das an), damit die Weboberfläche erreichbar bleibt. Der nächste Neustart startet es wieder.
 
 ### Befehle
 
@@ -172,6 +178,8 @@ KNX belegt auf dem ESP8266 etwa 100 kB Flash zusätzlich. Der Stack wurde mit Ve
 **Lizenz:** thelsing/knx steht unter der GPL-3.0. Eine Firmware-Binärdatei, die den Stack enthält, ist ein kombiniertes Werk und darf nur unter den Bedingungen der GPL-3.0 weitergegeben werden (was die MPL-2.0 von HeishaMon erlaubt). Siehe [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Simulation und Tests
+
+Zum Testen auf einem nackten ESP8266-Board am USB-Anschluss, ohne Wärmepumpe und ohne etwas an eine echte KNX-Anlage zu senden, siehe [tests/bench](tests/bench/README.md) (englisch).
 
 `tests/knx/` führt den KNX-Code der Firmware zusammen mit dem echten Stack auf deinem Rechner aus, auf einem simulierten Bus. Dafür braucht es weder ein Gerät noch die Arduino-Werkzeuge, nur `g++` und `python3`:
 

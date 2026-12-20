@@ -162,7 +162,7 @@ class HeishaKnx {
     CommandFn _command;
     LogFn _log;
     HeishaKnxEntry _entries[HEISHA_KNX_MAX_TX + HEISHA_KNX_MAX_RX]; // tx first, then rx; entry i is group object i + 1
-    bool _pending[HEISHA_KNX_MAX_TX];
+    uint64_t _pending = 0; // bit i: value i changed and waits for its telegram
     uint8_t _txCount = 0;
     uint8_t _rxCount = 0;
     uint8_t _nextPending = 0;

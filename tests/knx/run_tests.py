@@ -100,7 +100,8 @@ def generate_stubs():
     """decode.h/commands.h reference the heat pump decode and command functions from their
     tables. KNX only needs the names in those tables, so the functions become empty stubs."""
     text = (SKETCH / "decode.h").read_text(encoding="utf-8") + (SKETCH / "commands.h").read_text(encoding="utf-8")
-    lines = ['#include <Arduino.h>', '#include "commands.h"', '#include "decode.h"']
+    lines = ['#include <Arduino.h>', '#include <stdlib.h>', '#include <string.h>', '#include "commands.h"', '#include "decode.h"',
+             '#include "HeishaKnxTopicAccess.h"', '#include "HeishaKnxCommandAccess.h"']
     for result, signature in re.findall(r"^(String|unsigned int) ([^;\n]+);", text, re.M):
         lines.append(f"{result} {signature} {{ return " + ('"0"' if result == "String" else "0") + "; }")
     stubs = OUT / "heatpump_stubs.cpp"

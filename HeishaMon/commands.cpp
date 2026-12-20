@@ -430,3 +430,7 @@ bool loadOptionalPCB(byte* command, int length) {
   }
   return false;
 }
+
+#ifdef USE_KNX
+#include "HeishaKnxCommandAccess.h" // the KNX names read the tables of commands.h through this file
+#endif

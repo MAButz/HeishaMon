@@ -20,7 +20,7 @@ KNX läuft neben MQTT; beides kann gleichzeitig genutzt werden.
 
 KNX wird in den **Einstellungen** (Settings) der Weboberfläche eingeschaltet, wie die anderen Funktionen: *Enable KNX (KNXnet/IP routing)*. Der Schalter wirkt beim Speichern der Einstellungen, ohne Neustart. KNX belegt keinen Speicher, bis es nach einem Start zum ersten Mal eingeschaltet wird.
 
-Die Adressen werden auf der Seite **KNX** im Menü eingestellt. Sie lassen sich schon vorbereiten, während KNX noch ausgeschaltet ist.
+Die Adressen werden auf der Seite **KNX** im Menü eingestellt. Den Menüpunkt gibt es nur, solange KNX eingeschaltet ist. Beim Ausschalten bleiben die gespeicherten Adressen erhalten.
 
 Solange KNX eingeschaltet ist, zeigt die Startseite in der Statusleiste ein Feld **KNX** (gesendete und empfangene Telegramme, oder den Zustand, wenn KNX nicht läuft) und einen Reiter **KNX** mit den verknüpften Gruppenadressen und den aktuellen Werten.
 

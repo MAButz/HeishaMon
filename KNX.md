@@ -20,7 +20,7 @@ KNX runs next to MQTT; both can be used at the same time.
 
 KNX is switched on in the **Settings** of the HeishaMon web interface, like the other functions: *Enable KNX (KNXnet/IP routing)*. The switch works when the settings are saved, without a restart. KNX uses no memory until it is switched on for the first time after a boot.
 
-The addresses are set on the **KNX** page of the menu. They can be prepared while KNX is still switched off.
+The addresses are set on the **KNX** page of the menu. The menu entry is only there while KNX is switched on. Switching KNX off keeps the saved addresses.
 
 While KNX is switched on, the start page shows a **KNX** chip in the status bar (telegrams sent and received, or the state if KNX is not running) and a **KNX** tab with the linked group addresses and the current values.
 

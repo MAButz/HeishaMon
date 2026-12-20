@@ -28,6 +28,11 @@ extern settingsStruct heishamonSettings;
 // Top bar of every page; the description from the settings (if set) is shown next to the logo, HTML escaped.
 static void sendBodyStart(struct webserver_t *client) {
   webserver_send_content_P(client, webBodyStart, strlen_P(webBodyStart));
+#ifdef USE_KNX
+  if (!heishamonSettings.knx) { // no KNX page in the menu while KNX is switched off
+    webserver_send_content_P(client, PSTR("<style>#navKnx{display:none}</style>"), 36);
+  }
+#endif
   if (heishamonSettings.description[0] != '\0') {
     char html[sizeof(heishamonSettings.description) * 6 + 32];
     char *p = html + sprintf(html, "<span class='topbar-desc'>");
@@ -1218,7 +1223,7 @@ int handleKnx(struct webserver_t *client) {
     webserver_send(client, 200, (char *)"text/html", 0);
     webserver_send_content_P(client, webHeader, strlen_P(webHeader));
     webserver_send_content_P(client, webCSS, strlen_P(webCSS));
-    webserver_send_content_P(client, webBodyStart, strlen_P(webBodyStart));
+    sendBodyStart(client);
     webserver_send_content_P(client, webKnxPage, strlen_P(webKnxPage));
     webserver_send_content_P(client, menuJS, strlen_P(menuJS));
     webserver_send_content_P(client, webFooter, strlen_P(webFooter));

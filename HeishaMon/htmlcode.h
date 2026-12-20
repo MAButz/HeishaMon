@@ -764,7 +764,7 @@ R"====(    <a href="/modbus"><span class="nav-icon" aria-hidden="true">&#9432;</
 )===="
 #endif
 #ifdef USE_KNX
-R"====(    <a href="/knx"><span class="nav-icon" aria-hidden="true">&#8644;</span> KNX</a>
+R"====(    <a href="/knx" id="navKnx"><span class="nav-icon" aria-hidden="true">&#8644;</span> KNX</a>
 )===="
 #endif
 R"====(  </nav>
@@ -3890,14 +3890,15 @@ static const char webKnxPage[] FLASHPROG = R"====(
 <main class='main-content knx-page' style='max-width:900px;margin:0 auto'>
   <h1 style='color:var(--accent);margin-bottom:16px'><span aria-hidden='true'>&#8644;</span> KNX</h1>
   <div id='knxLoading' class='loading-overlay'><div class='spinner'></div> Loading KNX settings&hellip;</div>
+  <div class='panel' id='knxOff' style='display:none'>
+    <div class='panel-header'><h3>KNX is switched off</h3></div>
+    <p class='knx-note'>Switch it on with <em>Enable KNX</em> on the Advanced tab of the <a href='/settings' style='color:var(--accent)'>Settings</a>.
+    The group addresses are set up here afterwards; addresses that were saved before are kept.</p>
+  </div>
   <div id='knxForm' style='display:none'>
   <div class='panel' style='margin-bottom:16px'>
     <div class='panel-header'><h3>KNX device</h3><span class='panel-meta' id='knxStatus'></span></div>
     <div class='settings-grid'>
-      <div class='setting-row' id='knxOff' style='display:none'>
-        <label class='setting-label'>KNX is switched off</label>
-        <div><span class='setting-hint' style='margin-left:0'>Switch it on with <em>Enable KNX</em> in the <a href='/settings' style='color:var(--accent)'>Settings</a>. The addresses below can be prepared already.</span></div>
-      </div>
       <div class='setting-row'>
         <label class='setting-label' for='knxPa'>Individual address</label>
         <div><input type='text' id='knxPa' class='setting-input' maxlength='11' style='max-width:140px' placeholder='1.1.250'><span class='setting-hint'>area.line.device, must be unique on your KNX installation</span></div>
@@ -4131,6 +4132,11 @@ document.addEventListener('DOMContentLoaded', function(){
     fetch('/knxconfig').then(function(r){ return r.text(); })
   ]).then(function(loaded){
     var data = loaded[0], status = data.status;
+    if (!status.enabled) { // nothing to configure while KNX is off
+      document.getElementById('knxLoading').style.display = 'none';
+      document.getElementById('knxOff').style.display = '';
+      return;
+    }
     knxMax.tx = status.maxtx; knxMax.rx = status.maxrx;
     knxNames.tx = data.values; knxNames.rx = data.commands;
     var text = status.state;
@@ -4140,7 +4146,6 @@ document.addEventListener('DOMContentLoaded', function(){
       if (status.errors) { text += ' · ' + status.errors + ' values did not fit their datapoint type'; }
     }
     document.getElementById('knxStatus').textContent = text;
-    document.getElementById('knxOff').style.display = status.enabled ? 'none' : '';
     document.getElementById('knxPa').value = status.pa;
     loaded[1].split('\n').forEach(function(line){
       line = line.trim();

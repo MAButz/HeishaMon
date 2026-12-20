@@ -97,4 +97,6 @@ Assuming that bytes from #129 to #138 are unique for each model of Aquarea heat 
 |90 | E2 D5 0D 99 94 02 D6 0F 68 95 | WH-ADC0309K3E5 | WH-UDZ09KE5 | KIT-ADC09K3E5 | 9 | 1ph | HP - All-In-One K-series |
 All bytes are used for Heat Pump model identification in the code.
 
+The web interface shows the name from this table next to the bytes of `Heat_Pump_Model` (TOP92); the MQTT value stays the ten bytes. After adding a model to the table, run `python3 Tools/gen_models.py`, which writes `HeishaMon/HeatPumpModels.h` from it.
+
 Note: These are the heat pump types that users have verified and reported back the model. HeishaMon should work with all H,J and M generation Aquarea heat pumps.

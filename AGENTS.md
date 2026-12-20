@@ -76,5 +76,5 @@ Rulesets can be validated and behavior-tested **off-device**: `Examples/Rules/ha
 - `README.md` (+ `README_DE.md`/`README_NL.md`/`README_FI.md` translations) — user-facing setup/usage and the full rules-engine syntax reference.
 - `MQTT-Topics.md` / `Manage-Topics.md` — full list of published/settable MQTT topics.
 - `ProtocolByteDecrypt.md` / `ProtocolByteDecrypt-extra.md` — raw serial protocol byte-level documentation that `decode.cpp`'s tables implement.
-- `HeatPumpType.md` — which heat pump models/series are confirmed supported.
+- `HeatPumpType.md` — which heat pump models/series are confirmed supported. `HeishaMon/HeatPumpModels.h` is generated from it by `Tools/gen_models.py` (`--check` fails when they differ) and gives the model name the web interface shows for TOP92.
 - `Integrations/` — example configs for Domoticz, Home Assistant, Node-RED, openHAB (two submodules under here: `Integrations/Domoticz/HeishamonMQTT` and `Integrations/NodeRed`).

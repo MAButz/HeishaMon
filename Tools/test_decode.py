@@ -41,6 +41,9 @@ public:
 #define PSTR(x) x
 #define _F(x) x
 #define memcpy_P memcpy
+#define memcmp_P memcmp
+#define strncpy_P strncpy
+#define strlen_P strlen
 #define sprintf_P sprintf
 #define snprintf_P snprintf
 unsigned long millis() { return 1; }
@@ -239,12 +242,31 @@ def main():
     )
     header = re.sub(r"^#(include|pragma once).*$", "", header, flags=re.M)
     source = re.sub(r"^#include.*$", "", source, flags=re.M)
+    models = (ROOT / "HeishaMon/HeatPumpModels.h").read_text()  # included by decode.cpp
     program = (
         SHIM
         + header
+        + models
         + source
         + """
 int main() {
+  {
+    // the model name for the bytes of a known model (HeatPumpType.md, value 7) and for unknown bytes
+    char block[DATASIZE] = {}, name[MODEL_NAME_LEN];
+    const unsigned char known[10] = {0xE2, 0xCE, 0x0D, 0x71, 0x81, 0x72, 0xCE, 0x0C, 0x92, 0x81};
+    assert(!getModelName(block, name, sizeof(name)));
+    memcpy(&block[129], known, 10);
+    assert(getModelName(block, name, sizeof(name)));
+    assert(strcmp(name, "KIT-WC05H3E5 (WH-SDC05H3E5 + WH-UD05HE5)") == 0);
+    assert(getModelName(block, name, 8) && strcmp(name, "KIT-WC0") == 0);
+    assert(sizeof(heatpumpModelNames) > NUMBER_OF_HEATPUMP_MODELS * 8);
+    const char *longest = heatpumpModelNames;
+    for (int i = 0; i < NUMBER_OF_HEATPUMP_MODELS; i++) {
+      assert(strlen(longest) > 4 && strlen(longest) < MODEL_NAME_LEN);
+      longest += strlen(longest) + 1;
+    }
+    assert(longest == heatpumpModelNames + sizeof(heatpumpModelNames) - 1);
+  }
   char data[DATASIZE], previous[DATASIZE] = {}, base[] = "test";
   PubSubClient client;
   setTopicGroups(TOPIC_GROUPS_ALL);

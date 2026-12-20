@@ -1419,7 +1419,7 @@ int handleJsonArgs(struct webserver_t *client, struct arguments_t *args, setting
 }
 
 // send one {"Topic":..,"Name":..,"Value":..,"Description":..} entry
-static void sendJsonTopic(struct webserver_t *client, const char *prefix, uint8_t topic, const char *name, const String &dataValue, bool quoteValue, const char **description, bool noData) {
+static void sendJsonTopic(struct webserver_t *client, const char *prefix, uint8_t topic, const char *name, const String &dataValue, bool quoteValue, const char **description, bool noData, const char *descriptionText = NULL) {
   webserver_send_content_P(client, PSTR("{\"Topic\":\""), 10);
   webserver_send_content_P(client, prefix, strlen_P(prefix));
   {
@@ -1446,7 +1446,9 @@ static void sendJsonTopic(struct webserver_t *client, const char *prefix, uint8_
   if (maxvalue == 0) { //this takes the special case where the description is a real value description instead of a mode, so value should take first index (= 0 + 1)
     value = 0;
   }
-  if ((value < 0) || ((maxvalue > 0) && (value >= maxvalue))) { // a mode value indexes description[1..maxvalue], more is past the end
+  if (descriptionText != NULL) { // a text made for this value, like the name of the heat pump model
+    webserver_send_content(client, (char *)descriptionText, strlen(descriptionText));
+  } else if ((value < 0) || ((maxvalue > 0) && (value >= maxvalue))) { // a mode value indexes description[1..maxvalue], more is past the end
     webserver_send_content_P(client, _unknown, strlen_P(_unknown));
   } else {
     webserver_send_content_P(client, description[value + 1], strlen_P(description[value + 1]));
@@ -1456,7 +1458,12 @@ static void sendJsonTopic(struct webserver_t *client, const char *prefix, uint8_
 
 static void sendJsonHeatpumpTopic(struct webserver_t *client, char* actData, uint8_t topic) {
   bool quoted = (topic == 44) || (topic == 92); //ERROR topic #44 and #92 are the only one to be a string value
-  sendJsonTopic(client, PSTR("TOP"), topic, topics[topic], getDataValue(actData, topic), quoted, topicDescription[topic], actData[0] == '\0');
+  char model[MODEL_NAME_LEN];
+  const char *modelName = NULL;
+  if ((topic == 92) && (actData[0] != '\0') && getModelName(actData, model, sizeof(model))) {
+    modelName = model;
+  }
+  sendJsonTopic(client, PSTR("TOP"), topic, topics[topic], getDataValue(actData, topic), quoted, topicDescription[topic], actData[0] == '\0', modelName);
 }
 
 static void sendJsonExtraTopic(struct webserver_t *client, char* actDataExtra, uint8_t topic) {

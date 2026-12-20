@@ -17,3 +17,4 @@ firmware.asm
 *.elf
 
 binaries/prepare_release.bat
+__pycache__

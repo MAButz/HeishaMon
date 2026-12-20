@@ -45,6 +45,10 @@ String getOpMode(byte input);
 String getPower(byte input);
 String getHeatMode(byte input);
 String getModel(byte input);
+// Name of the heat pump model in a data block (TOP92), from the list in HeatPumpType.md.
+// False if the model is not in the list. The MQTT value stays the ten bytes in hex.
+bool getModelName(const char *data, char *buf, size_t len);
+#define MODEL_NAME_LEN 64
 String getFirstByte(byte input);
 String getSecondByte(byte input);
 String getUintt16(char * data, byte input);

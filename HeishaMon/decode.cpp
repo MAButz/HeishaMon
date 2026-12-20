@@ -148,6 +148,21 @@ String getOpMode(byte input) {
   }
 }
 
+#include "HeatPumpModels.h" // generated from HeatPumpType.md by Tools/gen_models.py
+
+bool getModelName(const char *data, char *buf, size_t len) {
+  const char *name = heatpumpModelNames;
+  for (unsigned int i = 0; i < NUMBER_OF_HEATPUMP_MODELS; i++) {
+    if (memcmp_P(&data[129], heatpumpModelBytes[i], 10) == 0) {
+      strncpy_P(buf, name, len - 1);
+      buf[len - 1] = '\0';
+      return true;
+    }
+    name += strlen_P(name) + 1;
+  }
+  return false;
+}
+
 String getModel(char* data) { // TOP92 //
   byte model[10] = { data[129], data[130], data[131], data[132], data[133], data[134], data[135], data[136], data[137], data[138]};
   char modelResult[31];
@@ -406,7 +421,12 @@ void decode_heatpump_data(char* data, char* actData, PubSubClient &mqtt_client, 
         if ((Topic_Number != 44) && (Topic_Number != 92)) {
           snprintf_P(log_msg, sizeof(log_msg), PSTR("{\"data\": {\"heishavalues\": {\"topic\": \"TOP%u\", \"value\": %s, \"description\": \"%s\"}}}"), Topic_Number, dataValue.c_str(),topicDescription[Topic_Number][1]);
         } else {
-          snprintf_P(log_msg, sizeof(log_msg), PSTR("{\"data\": {\"heishavalues\": {\"topic\": \"TOP%u\", \"value\": \"%s\", \"description\": \"%s\"}}}"), Topic_Number, dataValue.c_str(),topicDescription[Topic_Number][1]);
+          char model[MODEL_NAME_LEN];
+          const char *description = topicDescription[Topic_Number][1];
+          if ((Topic_Number == 92) && getModelName(actData, model, sizeof(model))) {
+            description = model; // the name of the model instead of the word "Model"
+          }
+          snprintf_P(log_msg, sizeof(log_msg), PSTR("{\"data\": {\"heishavalues\": {\"topic\": \"TOP%u\", \"value\": \"%s\", \"description\": \"%s\"}}}"), Topic_Number, dataValue.c_str(), description);
         }
       } else {
         snprintf_P(log_msg, sizeof(log_msg), PSTR("{\"data\": {\"heishavalues\": {\"topic\": \"TOP%u\", \"value\": %s, \"description\": \"%s\"}}}"), Topic_Number, dataValue.c_str(),modeDescription(topicDescription[Topic_Number], dataValue.toInt()));
